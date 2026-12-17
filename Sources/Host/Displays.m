@@ -1,27 +1,9 @@
 #import "Access.h"
+#import "VirtualDisplay.h"
 // Runtime-only macOS interfaces. Existing screens are never reconfigured.
 // Use standard AXFullScreen if these interfaces or the required modes are absent.
-@protocol Descriptor
-@property(strong) dispatch_queue_t queue;
-@property(copy) NSString *name;
-@property unsigned maxPixelsHigh, maxPixelsWide, serialNum, productID, vendorID;
-@property CGSize sizeInMillimeters;
-@property(copy) void (^terminationHandler)(id, id);
-@end
-@protocol Modes
-@property(copy) NSArray *modes;
-@property unsigned hiDPI;
-@end
-@protocol Mode
-- (instancetype)initWithWidth:(NSUInteger)width height:(NSUInteger)height refreshRate:(CGFloat)rate;
-@end
-@protocol Extra
-@property(readonly) CGDirectDisplayID displayID;
-- (instancetype)initWithDescriptor:(id)d;
-- (BOOL)applySettings:(id)settings;
-@end
 @interface Seat : NSObject
-@property(strong) id<Extra> display;
+@property(strong) id<MWExtra> display;
 @property pid_t pid;
 @property unsigned window;
 @property CGPoint origin;
@@ -33,11 +15,6 @@
 @end
 static NSMutableDictionary<NSNumber *, Seat *> *seats;
 static BOOL busy;
-static BOOL match(CGDisplayModeRef m) {
-    return m && CGDisplayModeGetWidth(m) == 2560 && CGDisplayModeGetHeight(m) == 1440 &&
-           CGDisplayModeGetPixelWidth(m) == 5120 && CGDisplayModeGetPixelHeight(m) == 2880 &&
-           fabs(CGDisplayModeGetRefreshRate(m) - 60) < .5;
-}
 static BOOL configure(Seat *s) {
     CGDirectDisplayID num = s.display.displayID;
     if (!num || num == CGMainDisplayID() || !CGDisplayIsActive(num) || CGDisplayIsInMirrorSet(num))
@@ -47,7 +24,7 @@ static BOOL configure(Seat *s) {
                  @{(__bridge NSString *)kCGDisplayShowDuplicateLowResolutionModes : @YES}));
     for (id o in all) {
         CGDisplayModeRef m = (__bridge CGDisplayModeRef)o;
-        if (!match(m))
+        if (!MWIs5KMode(m))
             continue;
         CGDisplayConfigRef c = NULL;
         if (CGBeginDisplayConfiguration(&c))
@@ -60,39 +37,6 @@ static BOOL configure(Seat *s) {
         return !CGCompleteDisplayConfiguration(c, kCGConfigureForSession);
     }
     return NO;
-}
-static id<Extra> makeDisplay(int slot) {
-    Class desc = NSClassFromString(@"CGVirtualDisplayDescriptor"),
-          mode = NSClassFromString(@"CGVirtualDisplayMode"),
-          settings = NSClassFromString(@"CGVirtualDisplaySettings"),
-          display = NSClassFromString(@"CGVirtualDisplay");
-    if (!desc || !mode || !settings || !display)
-        return nil;
-    @try {
-        id<Descriptor> d = [desc new];
-        d.queue = dispatch_queue_create("macweave.screen", DISPATCH_QUEUE_SERIAL);
-        d.name = [NSString stringWithFormat:@"MacWeave %d", slot];
-        d.maxPixelsWide = 5120;
-        d.maxPixelsHigh = 2880;
-        d.vendorID = 0x7212;
-        d.productID = 0x42;
-        d.serialNum = 0x605100 + slot;
-        d.sizeInMillimeters = CGSizeMake(600, 337.5);
-        d.terminationHandler = ^(id a, id b) {
-        };
-        id<Extra> v = [(id<Extra>)[display alloc] initWithDescriptor:d];
-        if (!v)
-            return nil;
-        id<Modes> cfg = [settings new];
-        cfg.hiDPI = 1;
-        cfg.modes = @[
-            [(id<Mode>)[mode alloc] initWithWidth:5120 height:2880 refreshRate:60],
-            [(id<Mode>)[mode alloc] initWithWidth:2560 height:1440 refreshRate:60]
-        ];
-        return [v applySettings:cfg] ? v : nil;
-    } @catch (NSException *exception) {
-        return nil;
-    }
 }
 static void moveTo(id w, CGPoint point) {
     setAX(w, @"AXPosition", CFBridgingRelease(AXValueCreate(kAXValueCGPointType, &point)));
@@ -115,7 +59,7 @@ NSString *toggleRemote(pid_t p, unsigned i, id w, BOOL full) {
         seats[@(i)].after = now() + 1.25;
     CGDirectDisplayID main = CGMainDisplayID();
     CGDisplayModeRef m = CGDisplayCopyDisplayMode(main);
-    BOOL hi = match(m);
+    BOOL hi = MWIs5KMode(m);
     if (m)
         CGDisplayModeRelease(m);
     if (!full || !hi || seats.count >= 2 || seats[@(i)] || !NSScreen.screensHaveSeparateSpaces ||
@@ -130,7 +74,7 @@ NSString *toggleRemote(pid_t p, unsigned i, id w, BOOL full) {
     for (Seat *item in seats.allValues)
         if (item.slot == 1)
             s.slot = 2;
-    s.display = makeDisplay(s.slot);
+    s.display = MWMakeDisplay(s.slot);
     if (!s.display)
         return setAX(w, @"AXFullScreen", @YES) ? @"unsupported" : @"ok";
     busy = YES;
