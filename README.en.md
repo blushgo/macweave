@@ -1,0 +1,53 @@
+<p align="center"><img src="docs/icon.png" width="104" height="104" alt="MacWeave"></p>
+
+<h1 align="center">MacWeave</h1>
+
+<p align="center"><strong>Two Macs. One workspace.</strong></p>
+<p align="center"><a href="README.md">简体中文</a> · English · <a href="LICENSE">MIT</a></p>
+
+Keep your editor open on one Mac and place a browser from another Mac next to it. The browser runs on the other machine. MacWeave presents each shareable window as an AppKit window on your local Mac, with its own position, size and full-screen Space.
+
+> **Experimental.** Use two Macs you control. All eligible windows are shared automatically, including some windows outside the active Space. Closing a window or selecting a menu item acts on the remote app. Try a disposable document first.
+
+## Build
+
+Use two unlocked Apple silicon Macs running macOS 15 or newer, with the intended users signed in. Building requires Xcode and the macOS SDK. The apps use Objective-C and system frameworks. The current UI is in Simplified Chinese.
+
+```sh
+git clone https://github.com/blushgo/macweave.git
+cd macweave
+bash Tools/test.sh
+bash Tools/build.sh
+```
+
+The script produces locally signed, unnotarized bundles in `build/`. To build on each Mac separately, pass `host` or `client` to the build script.
+
+## Connect
+
+1. On the **host**, confirm that the intended account has SSH access. On the **client**, verify the host key with the owner and check that key-based login works without prompts. Use the two Thunderbolt Bridge IPv4 addresses for a direct cable link. Replace the documentation addresses and username in this check.
+
+   ```sh
+   ssh -T -b 192.0.2.1 -o BatchMode=yes -o StrictHostKeyChecking=yes \
+     -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no \
+     -o ProxyCommand=none -o ControlPath=none remoteuser@192.0.2.2 true
+   ```
+
+2. Copy **MacWeave Host.app** to `~/Applications/MacWeave Host.app` in that host account. Keep the exact name. Open it to check Screen Recording and Accessibility under **System Settings → Privacy & Security**. The client will start the host for subsequent sessions.
+3. Copy **MacWeave.app** to the client Mac and open it. Allow Local Network if prompted. Select **设置连接…** and enter the remote account name, local IPv4 address and remote IPv4 address, in that order. Select **保存并连接** to connect. The next launch reuses these three settings. To change them, disconnect and choose **连接设置…**.
+
+If the SSH check fails, resolve the connection or host identity issue first. MacWeave never accepts a new host key on your behalf. Rebuilding either app may require granting permissions again.
+
+## Work across windows
+
+- Click a window to focus it. Input waits for matching focus on the host. Move by dragging an empty part of the title bar and resize from the bottom-right corner.
+- Use the remote app menus or its red, yellow and green controls. **远程窗口** lists remote windows and restores minimized ones. **Control-Command-F** requests full screen. Switch local Spaces as usual.
+- Enable ABC and Simplified Pinyin on both Macs for input source synchronization. Some candidate panels and transient UI are outside the captured window.
+- **Command-comma** opens connection status. **断开连接** disconnects. **Command-Q** quits the client and leaves the host apps running.
+
+The foreground window gets one hardware HEVC stream targeting 60 fps, up to a 5K pixel budget. Background windows receive periodic JPEG previews. The client reports frames submitted to the display layer. This measurement cannot establish the physical refresh rate or input latency.
+
+MacWeave uses private macOS interfaces for some window, Space and virtual display operations. Changes to macOS can break them. Preview-only windows, protected content and login screens may be unavailable for interaction. There is no audio, shared clipboard, file transfer or full desktop stream.
+
+To uninstall, disconnect, revoke app permissions, remove both apps and delete the client settings at `~/Library/Application Support/MacWeave/Endpoint.plist`. See [security and privacy](SECURITY.md).
+
+[MIT license](LICENSE). Mac is a trademark of Apple Inc. MacWeave is independent of Apple Inc. and is not endorsed by Apple.

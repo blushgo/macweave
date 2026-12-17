@@ -1,0 +1,23 @@
+# Build output and editor state
+/build/
+DerivedData/
+*.app/
+*.dSYM/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+
+# Local configuration, test captures and signing material
+/local/
+Endpoint.plist
+*.local.plist
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.mobileprovision
+*.provisionprofile
+*.log
+*.zip
+*.dmg

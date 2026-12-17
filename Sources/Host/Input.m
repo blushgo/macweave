@@ -1,0 +1,204 @@
+#import "Access.h"
+#import "Language.h"
+static pid_t pointerOwner;
+static unsigned pointerWindow;
+static CGPoint lastPoint;
+static int pressed = -1;
+static NSString *priorLanguage;
+static NSString *appliedLanguage;
+static NSMutableDictionary<NSNumber *, NSNumber *> *held;
+static void mouse(pid_t owner, CGPoint g, int b, CGEventType type, NSDictionary *d) {
+    CGEventRef e = CGEventCreateMouseEvent(NULL, type, g, b);
+    if (!e)
+        return;
+    CGEventSetFlags(e, [d[@"flags"] unsignedLongLongValue]);
+    CGEventSetIntegerValueField(e, kCGMouseEventClickState, MAX(1, MIN(3, [d[@"clicks"] intValue])));
+    // NSButton tracking requires WindowServer mouse routing. Input reaching
+    // this path has passed a process, focused window and AX hit test.
+    if (owner == active() && !isLocked())
+        CGEventPost(kCGHIDEventTap, e);
+    else if (type == kCGEventLeftMouseUp || type == kCGEventRightMouseUp)
+        CGEventPostToPid(owner, e);
+    CFRelease(e);
+}
+static void key(pid_t p, int code, BOOL down, uint64_t flags, BOOL repeatKey) {
+    CGEventRef e = CGEventCreateKeyboardEvent(NULL, code, down);
+    if (!e)
+        return;
+    CGEventSetFlags(e, flags);
+    if (repeatKey)
+        CGEventSetIntegerValueField(e, kCGKeyboardEventAutorepeat, 1);
+    CGEventPostToPid(p, e);
+    CFRelease(e);
+}
+void releaseInput(void) {
+    if (pressed >= 0 && pointerOwner > 0)
+        mouse(pointerOwner, lastPoint, pressed, pressed ? kCGEventRightMouseUp : kCGEventLeftMouseUp, @{});
+    pressed = -1;
+    pointerOwner = 0;
+    pointerWindow = 0;
+    for (NSNumber *n in held)
+        key(held[n].intValue, n.intValue, NO, 0, NO);
+    [held removeAllObjects];
+    if (priorLanguage && [language() isEqual:appliedLanguage] && !isLocked())
+        selectLang(priorLanguage);
+    priorLanguage = nil;
+    appliedLanguage = nil;
+}
+static BOOL sameHit(pid_t p, unsigned i, CGPoint g) {
+    AXUIElementRef system = AXUIElementCreateSystemWide(), element = NULL;
+    AXError err = AXUIElementCopyElementAtPosition(system, g.x, g.y, &element);
+    CFRelease(system);
+    if (err || !element)
+        return NO;
+    pid_t actual = 0;
+    AXUIElementGetPid(element, &actual);
+    id e = CFBridgingRelease(element);
+    return p == actual && (wid(av(e, @"AXWindow")) == i || wid(e) == i);
+}
+static NSString *input(NSDictionary *d, id w, pid_t p, unsigned i) {
+    NSString *t = d[@"op"];
+    if ([t isEqual:@"lang"]) {
+        NSString *lang = d[@"lang"];
+        if (![@[ @"P", @"A" ] containsObject:lang])
+            return @"unsupported";
+        if (!priorLanguage)
+            priorLanguage = language();
+        if (selectLang(lang)) {
+            appliedLanguage = lang;
+            return @"ok";
+        }
+        return @"unsupported";
+    }
+    if ([t isEqual:@"key"]) {
+        int keyCode = [d[@"code"] intValue];
+        if (keyCode < 0 || keyCode > 126)
+            return @"invalid";
+        if (!held)
+            held = [NSMutableDictionary dictionary];
+        BOOL down = [d[@"down"] boolValue];
+        if (!down && ![held[@(keyCode)] isEqual:@(p)])
+            return @"stale";
+        if (down)
+            held[@(keyCode)] = @(p);
+        else
+            [held removeObjectForKey:@(keyCode)];
+        key(p, keyCode, down, [d[@"flags"] unsignedLongLongValue], [d[@"repeat"] boolValue]);
+        return @"ok";
+    }
+    CGRect r = box(w);
+    double x = [d[@"x"] doubleValue], y = [d[@"y"] doubleValue];
+    if (!isfinite(x) || !isfinite(y) || x < 0 || x >= 1 || y < 0 || y >= 1 || !goodRect(r))
+        return @"invalid";
+    CGPoint g = CGPointMake(r.origin.x + x * r.size.width, r.origin.y + y * r.size.height);
+    if ([t isEqual:@"scroll"]) {
+        if (!sameHit(p, i, g))
+            return @"occluded";
+        CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, [d[@"dy"] intValue],
+                                                     [d[@"dx"] intValue]);
+        if (!e)
+            return @"invalid";
+        CGEventSetLocation(e, g);
+        CGEventSetFlags(e, [d[@"flags"] unsignedLongLongValue]);
+        if (targetFocused(p, i))
+            CGEventPost(kCGHIDEventTap, e);
+        CFRelease(e);
+        return @"ok";
+    }
+    BOOL down = [t isEqual:@"down"], up = [t isEqual:@"up"], drag = [t isEqual:@"drag"], move = [t isEqual:@"move"];
+    if (!(down || up || move || drag))
+        return @"invalid";
+    int b = [d[@"button"] intValue] ? 1 : 0;
+    if ((up || drag) && (pointerOwner != p || pointerWindow != i || pressed != b))
+        return @"stale";
+    if (move && !sameHit(p, i, g))
+        return @"occluded";
+    if (down) {
+        if (pressed >= 0)
+            return @"busy";
+        if (!sameHit(p, i, g) || !targetFocused(p, i))
+            return @"occluded";
+        mouse(p, g, b, kCGEventMouseMoved, d);
+        if (!targetFocused(p, i) || !sameHit(p, i, g))
+            return @"changed";
+        pointerOwner = p;
+        pointerWindow = i;
+        pressed = b;
+    }
+    if (move && pressed >= 0)
+        return @"stale";
+    if (up)
+        pressed = -1;
+    lastPoint = g;
+    CGEventType type = move   ? kCGEventMouseMoved
+                       : down ? (b ? kCGEventRightMouseDown : kCGEventLeftMouseDown)
+                       : up   ? (b ? kCGEventRightMouseUp : kCGEventLeftMouseUp)
+                              : (b ? kCGEventRightMouseDragged : kCGEventLeftMouseDragged);
+    mouse(p, g, b, type, d);
+    return @"ok";
+}
+NSString *operate(NSDictionary *d, id w) {
+    NSString *t = d[@"op"];
+    pid_t p = [d[@"pid"] intValue];
+    unsigned i = [d[@"id"] unsignedIntValue];
+    if (!w || wid(w) != i || isLocked() || !AXIsProcessTrusted())
+        return @"missing";
+    if ([t isEqual:@"activate"] || [t isEqual:@"restore"]) {
+        if ([t isEqual:@"restore"] && [av(w, @"AXMinimized") boolValue])
+            setAX(w, @"AXMinimized", @NO);
+        if (!targetFocused(p, i)) {
+            releaseInput();
+            [[NSRunningApplication runningApplicationWithProcessIdentifier:p]
+                activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+            act(w, @"AXRaise");
+            if (!sheet(w))
+                setAX(w, @"AXMain", @YES);
+        }
+        return @"ok";
+    }
+    if (!targetFocused(p, i)) {
+        if (pressed >= 0 && pointerWindow == i && [t isEqual:@"up"])
+            releaseInput();
+        return @"focus";
+    }
+    BOOL fs = [av(w, @"AXFullScreen") boolValue];
+    if ([t isEqual:@"menu"])
+        return performMenu(d, p, i);
+    if ([t isEqual:@"full"]) {
+        if (sheet(w))
+            return @"modal";
+        return toggleRemote(p, i, w, [d[@"value"] boolValue]);
+    }
+    if ([t isEqual:@"button"]) {
+        NSString *color = d[@"color"];
+        if (!color || ![@[ @"red", @"yellow", @"green" ] containsObject:color] || sheet(w) || fs ||
+            ![lights(w)[color] isEqual:d[@"bounds"]])
+            return @"changed";
+        if ([color isEqual:@"green"])
+            return toggleRemote(p, i, w, YES);
+        id b = av(w, [color isEqual:@"red"] ? @"AXCloseButton" : @"AXMinimizeButton");
+        if (![av(b, @"AXEnabled") boolValue] || !targetFocused(p, i))
+            return @"disabled";
+        return act(b, @"AXPress") == kAXErrorSuccess ? @"ok" : @"failed";
+    }
+    if ([t isEqual:@"place"]) {
+        if (fs || sheet(w))
+            return @"modal";
+        CGRect r = unpack(d[@"rect"]);
+        CGRect screen = CGDisplayBounds([d[@"display"] unsignedIntValue]);
+        if (!goodRect(r) || CGRectIsEmpty(screen) || !CGRectIntersectsRect(screen, box(w)))
+            return @"bounds";
+        r.origin.x += screen.origin.x;
+        r.origin.y += screen.origin.y;
+        if (!CGRectIntersectsRect(r, CGRectInset(screen, 12, 12)))
+            return @"bounds";
+        if (!CGSizeEqualToSize(box(w).size, r.size))
+            setAX(w, @"AXSize", CFBridgingRelease(AXValueCreate(kAXValueCGSizeType, &r.size)));
+        if (!targetFocused(p, i))
+            return @"focus";
+        if (!CGPointEqualToPoint(box(w).origin, r.origin))
+            setAX(w, @"AXPosition", CFBridgingRelease(AXValueCreate(kAXValueCGPointType, &r.origin)));
+        return @"ok";
+    }
+    return input(d, w, p, i);
+}
