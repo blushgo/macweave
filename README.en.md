@@ -37,13 +37,15 @@ The script produces locally signed, unnotarized bundles in `build/`. To build on
 
 If the SSH check fails, resolve the connection or host identity issue first. MacWeave never accepts a new host key on your behalf. Rebuilding either app may require granting permissions again.
 
-## Work across windows
+## Optional desktop
 
 To add a full desktop, open MacWeave Host on the remote Mac, check **同时共享主屏桌面和 Dock**, choose **完成**, and reconnect. This is off by default on the host. The viewer opens a full-screen Space for the current primary display, including its menu bar and Dock. Independent app windows stay available. The display can include notifications and other content outside those windows. Review [security and privacy](SECURITY.md) first.
 
 Use **远程窗口** or Shift-Command-D to return to the desktop. With the desktop focused, Control-Command-F toggles local full screen and Command-W closes only that viewer.
 
 Opening or restoring an app from the remote Dock keeps the full-screen desktop in front. Eligible windows automatically join the **远程窗口** menu. Pick a window there to switch to its independent viewer, or return to the local desktop to see those windows together.
+
+## Work across windows
 
 - Click a window to focus it. Input waits for matching focus on the host. Move by dragging an empty part of the title bar and resize from the bottom-right corner.
 - Use the remote app menus or its red, yellow and green controls. **远程窗口** lists remote windows and restores minimized ones. **Control-Command-F** requests full screen. Switch local Spaces as usual.
