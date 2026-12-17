@@ -1,4 +1,5 @@
 #import "Catalog.h"
+#import "DesktopSource.h"
 #import "Access.h"
 #import "Capture.h"
 #import <dlfcn.h>
@@ -46,7 +47,7 @@ static NSDictionary *catalog(SCShareableContent *c) {
     NSMutableDictionary *parents = [NSMutableDictionary dictionary];
     for (SCWindow *w in c.windows) {
         pid_t p = w.owningApplication.processID;
-        if (p <= 1 || p == getpid() || !goodRect(w.frame))
+        if (p <= 1 || p == getpid() || w.windowID == MWDesktopID || !goodRect(w.frame))
             continue;
         NSRunningApplication *a = owners[@(p)] ?: [NSRunningApplication runningApplicationWithProcessIdentifier:p];
         if (!eligible(a))
@@ -160,7 +161,7 @@ static NSDictionary *catalog(SCShareableContent *c) {
             @"parent" : parents[k] ?: @0
         }];
     }
-    return @{@"rows" : rows, @"front" : @(front), @"windows" : map, @"refs" : refs};
+    return @{@"rows" : rows, @"front" : @(front), @"windows" : map, @"refs" : refs, @"content" : c};
 }
 static BOOL scanning, reading;
 static NSDictionary *windows, *refs, *byID;
@@ -170,12 +171,14 @@ static unsigned previewIndex;
 static NSMutableDictionary<NSNumber *, NSNumber *> *refreshed;
 static NSNumber *currentID;
 static VideoLane *lane;
+static MWDesktopSource *desktop;
 static double lastMenu;
 static NSArray *previous;
 static int errors;
 void endCatalog(void) {
     [lane stop];
     lane = nil;
+    desktop = nil;
 }
 static void update(NSDictionary *result) {
     if (!lane || isLocked())
@@ -206,9 +209,12 @@ static void update(NSDictionary *result) {
     }
     if (![keys containsObject:f])
         f = keys.firstObject ?: @0;
-    [lane follow:windows[f] scale:2];
+    [desktop update:result[@"content"] lane:lane];
+    if (desktop.mode != MWViewLive)
+        [lane follow:windows[f] scale:2];
     NSDictionary *stats = lane.stats;
-    if ([stats[@"encoded"] unsignedIntValue] > 0 && (sequence % 10 || [stats[@"encoded"] unsignedIntValue] > 1))
+    if ([stats[@"id"] isEqual:f] && [stats[@"encoded"] unsignedIntValue] > 0 &&
+        (sequence % 10 || [stats[@"encoded"] unsignedIntValue] > 1))
         [keys removeObject:f];
     if (!refreshed)
         refreshed = [NSMutableDictionary dictionary];
@@ -222,6 +228,7 @@ static void update(NSDictionary *result) {
         @"rows" : rows,
         @"front" : currentID,
         @"video" : stats,
+        @"desktop" : desktop.info,
         @"extra" : @(extraDisplays())
     });
     pid_t p = [indexed[currentID][@"pid"] intValue];
@@ -260,6 +267,7 @@ static void scan(void) {
 }
 void startCatalog(void) {
     lane = [VideoLane new];
+    desktop = [MWDesktopSource new];
     scan();
     repeat(.38, ^{
         scan();
@@ -300,6 +308,17 @@ void request(NSDictionary *d) {
         releaseInput();
         return;
     }
+    if ([t isEqual:@"view"]) {
+        [desktop select:d lane:lane];
+        scan();
+        return;
+    }
+    if ([t isEqual:@"desktopInput"]) {
+        [desktop input:d focused:currentID row:byID[currentID] window:refs[currentID]];
+        return;
+    }
+    if (desktop.mode == MWViewLive)
+        return;
     NSNumber *k = d[@"id"];
     if (![k isKindOfClass:NSNumber.class])
         return;

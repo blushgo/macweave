@@ -1,3 +1,4 @@
+#import "Desktop.h"
 #import "Access.h"
 #import "Capture.h"
 #import "Bridge.h"
@@ -123,13 +124,20 @@ static void run(NSString *token) {
     NSAlert *a = [NSAlert new];
     a.messageText = @"MacWeave Host";
     a.informativeText =
-        @"在系统设置中为此应用开启屏幕录制和辅助功能，然后从另一台 Mac 打开「MacWeave」。此窗口可直接关闭。";
+        @"在系统设置中允许屏幕录制和辅助功能。共享主屏后，已配对的客户端还可以看到桌面、Dock 和通知，并操作主屏。";
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    NSButton *desktop = [NSButton checkboxWithTitle:@"同时共享主屏桌面和 Dock" target:nil action:nil];
+    desktop.state = [prefs boolForKey:MWShareDesktop] ? NSControlStateValueOn : NSControlStateValueOff;
+    [desktop sizeToFit];
+    a.accessoryView = desktop;
     BOOL ax = AXIsProcessTrusted(), sc = CGPreflightScreenCaptureAccess();
     [a addButtonWithTitle:@"完成"];
     [a addButtonWithTitle:sc ? @"录屏已允许" : @"设置录屏…"];
     [a addButtonWithTitle:ax ? @"辅助功能已允许" : @"设置辅助功能…"];
     [NSApp activateIgnoringOtherApps:YES];
     NSModalResponse reply = a.runModal;
+    if (reply == NSAlertFirstButtonReturn)
+        [prefs setBool:desktop.state == NSControlStateValueOn forKey:MWShareDesktop];
     if (reply > NSAlertFirstButtonReturn) {
         NSButton *b = [NSButton new];
         b.tag = reply == NSAlertThirdButtonReturn;
