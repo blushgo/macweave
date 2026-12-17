@@ -1,0 +1,18 @@
+#pragma once
+#import "Wire.h"
+#import "Platform.h"
+#import <AVFoundation/AVFoundation.h>
+@class MWEndpoint;
+
+@protocol LinkEvents
+- (void)receive:(NSDictionary *)msg;
+- (void)preview:(NSData *)data header:(MWHeader)h;
+- (void)present:(CMSampleBufferRef)sample header:(MWHeader)h;
+- (void)linkFailed:(NSString *)reason;
+@end
+@interface Link : NSObject
+@property(weak) id<LinkEvents> delegate;
+- (void)openEndpoint:(MWEndpoint *)endpoint;
+- (void)post:(NSDictionary *)msg;
+- (void)close;
+@end

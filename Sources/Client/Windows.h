@@ -1,0 +1,25 @@
+#pragma once
+#import "Link.h"
+@interface Twin : NSWindow <NSWindowDelegate>
+@property(copy) NSDictionary *row;
+@property BOOL changing, indirect, dragging, ready;
+@property double seen, holdFrame, transition;
+@property unsigned birth, epoch;
+@property(strong) AVSampleBufferDisplayLayer *player;
+@property(strong) NSView *surface;
+- (void)applyRow:(NSDictionary *)row;
+- (void)alignFullscreen;
+- (void)presentSample:(CMSampleBufferRef)s;
+- (void)still:(NSData *)image;
+- (void)discard;
+@end
+Twin *createTwin(NSDictionary *r);
+Twin *keyTwin(void);
+void installKeys(void);
+void focusWindow(Twin *w, BOOL restore);
+BOOL command(Twin *w, NSString *op, NSDictionary *data);
+BOOL authorized(Twin *w);
+void releaseKeys(void);
+void updateMenus(void);
+void afterTransition(Twin *changed);
+void showStatus(void);

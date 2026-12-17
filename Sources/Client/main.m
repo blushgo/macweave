@@ -1,0 +1,605 @@
+#import "Windows.h"
+#import "Language.h"
+#import "ConnectionPanel.h"
+
+static NSMutableDictionary<NSNumber *, Twin *> *twins;
+static NSNumber *front, *lastFront;
+static NSArray *remoteMenus;
+static NSDictionary *video;
+static Link *linkSession;
+static double live, lastBeat, lastFrame, nextTry, sampleTime, lastRequest;
+static int delivered, tries, menuDepth, extra, latestSeq;
+static BOOL waiting, connected, started, paused, dirty, shuttingDown, applying;
+static NSString *state, *applied, *delivery, *note;
+static __weak Twin *armed;
+static MWConnectionPanel *status;
+static MWEndpoint *endpoint;
+static id controller;
+static unsigned laneEpoch;
+static id activity;
+
+void updateMenus(void) {
+    dirty = YES;
+}
+void afterTransition(Twin *changed) {
+    double mark = lastRequest;
+    later(.62, ^{
+        Twin *target = twins[front];
+        if (!connected || !NSApp.active || !target.ready || target.changing || target.miniaturized ||
+            status.keyWindow || !changed.row || lastRequest != mark || menuDepth)
+            return;
+        if (!target.keyWindow && ![target.row[@"hidden"] boolValue]) {
+            target.indirect = YES;
+            [target makeKeyAndOrderFront:nil];
+            target.indirect = NO;
+        }
+    });
+}
+void releaseKeys(void) {
+    if (armed)
+        [linkSession post:@{@"op" : @"release"}];
+    applied = nil;
+    armed = nil;
+}
+BOOL authorized(Twin *w) {
+    return w && NSApp.active && w.keyWindow && w.ready && !w.changing && !w.miniaturized && connected &&
+           [w.row[@"ax"] boolValue] && [w.row[@"id"] isEqual:front] && now() - w.seen < 1.7 && now() - live < 1.7 &&
+           !isLocked();
+}
+static void transmit(Twin *w, NSString *op, NSDictionary *data) {
+    NSMutableDictionary *m = [@{@"op" : op, @"id" : w.row[@"id"], @"pid" : w.row[@"pid"]} mutableCopy];
+    if (data)
+        [m addEntriesFromDictionary:data];
+    [linkSession post:m];
+}
+static void syncLanguage(Twin *w) {
+    if (!authorized(w) || w != armed)
+        return;
+    NSString *s = language();
+    if (![s isEqual:@"-"] && ![applied isEqual:s]) {
+        applied = s;
+        transmit(w, @"lang", @{@"lang" : s});
+    }
+}
+BOOL command(Twin *w, NSString *op, NSDictionary *data) {
+    if (!authorized(w))
+        return NO;
+    if (![op isEqual:@"move"]) {
+        armed = w;
+        syncLanguage(w);
+    }
+    transmit(w, op, data);
+    return YES;
+}
+void focusWindow(Twin *w, BOOL restore) {
+    if (!w.row || !connected || applying || !NSApp.active || w.changing || now() - live > 2 ||
+        (![w.row[@"ax"] boolValue] && ![w.row[@"otherSpace"] boolValue]))
+        return;
+    if (!w.keyWindow && !restore) {
+        w.indirect = YES;
+        [w makeKeyAndOrderFront:nil];
+        w.indirect = NO;
+    }
+    if (!restore && armed == w && now() - lastRequest < .2)
+        return;
+    if (armed != w)
+        releaseKeys();
+    armed = w;
+    lastRequest = now();
+    if (restore || ![w.row[@"id"] isEqual:front])
+        transmit(w, restore ? @"restore" : @"activate", nil);
+    if (authorized(w) && !applying)
+        syncLanguage(w);
+    updateMenus();
+}
+static void raiseLocally(Twin *w) {
+    if (!w || !w.ready || w.miniaturized || [w.row[@"hidden"] boolValue])
+        return;
+    w.indirect = YES;
+    [w makeKeyAndOrderFront:nil];
+    w.indirect = NO;
+}
+static void resetWindows(void) {
+    laneEpoch = 0;
+    applying = YES;
+    releaseKeys();
+    for (Twin *w in twins.allValues)
+        [w discard];
+    [twins removeAllObjects];
+    applying = NO;
+    remoteMenus = nil;
+    front = nil;
+    lastFront = nil;
+    video = nil;
+    delivered = 0;
+    extra = 0;
+    latestSeq = 0;
+    delivery = nil;
+    note = nil;
+    started = NO;
+    updateMenus();
+}
+static void displayStatus(void) {
+    unsigned ready = 0, ax = 0, mini = 0, full = 0;
+    for (Twin *w in twins.allValues) {
+        ready += w.ready;
+        ax += [w.row[@"ax"] boolValue];
+        mini += [w.row[@"mini"] boolValue] || [w.row[@"hidden"] boolValue];
+        full += [w.row[@"full"] boolValue];
+    }
+    NSString *summary = connected
+                            ? [NSString stringWithFormat:@"%lu 个窗口  ·  %u 已显示  ·  %u 可控制  ·  %u 全屏",
+                                                         (unsigned long)twins.count, ready, ax, full]
+                            : @"本机     →     远程 Mac";
+    NSString *detail = connected ? [NSString stringWithFormat:@"%@\n%u 个隐藏或最小化窗口   ·   %d 块扩展屏",
+                                                              delivery ?: @"正在接收窗口画面…", mini, extra]
+                                 : @"通过已配对的 SSH 直连\n连接时自动同步窗口，退出后释放远程会话。";
+    NSString *hint =
+        note ?: (connected ? @"在「远程窗口」菜单可切换和还原远程窗口。" : @"请保持两台 Mac 已登录并解锁。");
+    if (!endpoint) {
+        detail = @"先在远程 Mac 上安装 MacWeave Host，并确认本机可通过 SSH 免交互登录。";
+        hint = @"点击「设置连接…」填写用户名和两台 Mac 的 IPv4 地址。";
+    }
+    [status renderTitle:state ?: @"MacWeave"
+                summary:summary
+                 detail:detail
+                   hint:hint
+              connected:connected
+                waiting:waiting
+               retrying:nextTry > 0
+             needsSetup:!endpoint];
+}
+void showStatus(void) {
+    displayStatus();
+    [status center];
+    [status makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+}
+static NSMenuItem *add(NSMenu *menu, NSString *name, SEL action, NSString *key) {
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:name action:action keyEquivalent:key];
+    item.target = controller;
+    [menu addItem:item];
+    return item;
+}
+static NSMenu *sub(NSMenu *menu, NSString *name) {
+    NSMenu *m = [[NSMenu alloc] initWithTitle:name];
+    m.autoenablesItems = NO;
+    m.allowsContextMenuPlugIns = NO;
+    add(menu, name, NULL, @"").submenu = m;
+    return m;
+}
+static void populate(NSMenu *m, NSArray *rows, Twin *w, NSArray *path, NSArray *names) {
+    for (NSDictionary *d in rows) {
+        if ([d[@"sep"] boolValue]) {
+            [m addItem:NSMenuItem.separatorItem];
+            continue;
+        }
+        NSString *title = d[@"title"];
+        if (!title.length)
+            continue;
+        NSArray *idx = [path arrayByAddingObject:d[@"n"]], *labels = [names arrayByAddingObject:title];
+        NSMenuItem *item = add(m, title, NULL, @"");
+        item.enabled = [d[@"enabled"] boolValue];
+        item.state = [d[@"checked"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+        if (d[@"items"]) {
+            NSMenu *child = [[NSMenu alloc] initWithTitle:title];
+            child.autoenablesItems = NO;
+            child.allowsContextMenuPlugIns = NO;
+            item.submenu = child;
+            populate(child, d[@"items"], w, idx, labels);
+        } else if (path.count) {
+            item.action = @selector(relay:);
+            item.representedObject =
+                @{@"path" : idx, @"labels" : labels, @"id" : w.row[@"id"], @"pid" : w.row[@"pid"]};
+        }
+    }
+}
+static void menus(void) {
+    if (menuDepth > 0)
+        return;
+    dirty = NO;
+    NSMenu *bar = [[NSMenu alloc] initWithTitle:@"MacWeave"];
+    bar.autoenablesItems = NO;
+    NSMenu *app = sub(bar, @"MacWeave");
+    add(app, @"连接状态…", @selector(status:), @",");
+    add(app, @"连接设置…", @selector(settings:), @"").enabled = !connected && !waiting;
+    add(app, @"连接远程 Mac", @selector(connect:), @"").enabled = endpoint && !connected && !waiting;
+    add(app, @"断开连接", @selector(stop:), @"").enabled = connected || waiting || nextTry > 0;
+    [app addItem:NSMenuItem.separatorItem];
+    add(app, @"隐藏 MacWeave", @selector(hideApp:), @"h");
+    add(app, @"退出 MacWeave", @selector(quit:), @"q");
+    Twin *w = keyTwin();
+    if (w && [front isEqual:w.row[@"id"]] && remoteMenus.count)
+        populate(bar, remoteMenus, w, @[], @[]);
+    NSMenu *list = sub(bar, @"远程窗口");
+    NSMenuItem *full = add(list, [w.row[@"full"] boolValue] ? @"退出全屏" : @"进入全屏", @selector(full:), @"f");
+    full.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand;
+    full.enabled = w && [front isEqual:w.row[@"id"]];
+    [list addItem:NSMenuItem.separatorItem];
+    NSArray *ordered = [twins.allValues sortedArrayUsingComparator:^NSComparisonResult(Twin *a, Twin *b) {
+        return [a.title localizedStandardCompare:b.title];
+    }];
+    for (Twin *t in ordered) {
+        NSString *label = t.title;
+        if ([t.row[@"mini"] boolValue] || [t.row[@"hidden"] boolValue])
+            label = [@"◇  " stringByAppendingString:label];
+        NSMenuItem *item = add(list, label, @selector(pick:), @"");
+        item.representedObject = t.row[@"id"];
+        item.state = t == w ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    NSApp.mainMenu = bar;
+}
+static void disconnect(void) {
+    if (activity) {
+        [NSProcessInfo.processInfo endActivity:activity];
+        activity = nil;
+    }
+    waiting = NO;
+    connected = NO;
+    nextTry = 0;
+    [linkSession close];
+    linkSession = nil;
+    resetWindows();
+    live = 0;
+    lastBeat = 0;
+}
+static void start(void) {
+    if (waiting || connected || shuttingDown)
+        return;
+    if (isLocked()) {
+        state = @"本机已锁定";
+        paused = YES;
+        return;
+    }
+    paused = NO;
+    if (!endpoint) {
+        state = @"连接另一台 Mac";
+        showStatus();
+        return;
+    }
+    note = nil;
+    state = @"正在连接远程 Mac…";
+    nextTry = 0;
+    waiting = YES;
+    lastBeat = now();
+    sampleTime = now();
+    linkSession = [Link new];
+    linkSession.delegate = controller;
+    [linkSession openEndpoint:endpoint];
+    updateMenus();
+    displayStatus();
+}
+static void fail(NSString *message, BOOL retry) {
+    disconnect();
+    state = message;
+    if (retry && tries < 3 && !isLocked()) {
+        int delay = 2 << tries++;
+        nextTry = now() + delay;
+        note = [NSString stringWithFormat:@"%d 秒后自动重试。也可以直接点「连接远程 Mac」。", delay];
+    }
+    if (!isLocked() && !shuttingDown)
+        showStatus();
+}
+static void listing(NSDictionary *msg) {
+    live = now();
+    latestSeq = [msg[@"seq"] intValue];
+    applying = YES;
+    NSNumber *selected = msg[@"front"];
+    if (![front isEqual:selected]) {
+        front = selected;
+        remoteMenus = nil;
+        updateMenus();
+        if (armed && ![armed.row[@"id"] isEqual:selected] && now() - lastRequest > .65)
+            releaseKeys();
+    }
+    video = msg[@"video"];
+    extra = [msg[@"extra"] intValue];
+    for (NSDictionary *r in msg[@"rows"]) {
+        NSNumber *k = r[@"id"];
+        if (!k || !goodRect(unpack(r[@"rect"])))
+            continue;
+        Twin *w = twins[k];
+        if (w && ![r[@"pid"] isEqual:w.row[@"pid"]]) {
+            [w discard];
+            w = nil;
+            [twins removeObjectForKey:k];
+        }
+        if (!w) {
+            w = createTwin(r);
+            w.birth = latestSeq;
+            twins[k] = w;
+            updateMenus();
+        }
+        if (![w.row isEqual:r])
+            updateMenus();
+        [w applyRow:r];
+    }
+    for (Twin *w in twins.allValues)
+        if (now() - w.seen > 1.25 && !w.changing) {
+            [twins removeObjectForKey:w.row[@"id"]];
+            [w discard];
+            updateMenus();
+        }
+    applying = NO;
+}
+static double coldUntil;
+// Opening AppKit windows on an adjacent Space during a fullscreen transition
+// can bring the desktop forward. Let the initial window set settle first.
+static void position(void) {
+    if (!connected || !NSApp.active || applying || menuDepth)
+        return;
+    Twin *w = twins[front];
+    if (!w && !started)
+        for (Twin *t in twins.allValues)
+            if (t.ready && !t.miniaturized && ![t.row[@"hidden"] boolValue]) {
+                w = t;
+                break;
+            }
+    if (!started && w.ready) {
+        started = YES;
+        coldUntil = now() + MIN(3.0, .32 + .16 * twins.count);
+        applying = YES;
+        [status orderOut:nil];
+        for (Twin *t in twins.allValues)
+            if (t.ready && t.visible && t != w)
+                [t orderFront:nil];
+        raiseLocally(w);
+        applying = NO;
+        lastFront = front;
+    } else if (started && w.ready && ![front isEqual:lastFront] && !status.keyWindow && now() - lastRequest > .32) {
+        lastFront = front;
+        raiseLocally(w);
+    }
+    BOOL ready = YES;
+    for (Twin *t in twins.allValues)
+        if (!t.ready && ![t.row[@"hidden"] boolValue] && ![t.row[@"mini"] boolValue]) {
+            ready = NO;
+            break;
+        }
+    if (ready || now() > coldUntil) {
+        for (Twin *t in twins.allValues)
+            if (t != w)
+                [t alignFullscreen];
+        [w alignFullscreen];
+    }
+    if (dirty)
+        menus();
+    if (armed)
+        syncLanguage(armed);
+}
+@interface Controller : NSObject <NSApplicationDelegate, LinkEvents>
+@end
+@implementation Controller
+- (void)status:(id)sender {
+    showStatus();
+}
+- (void)hideApp:(id)sender {
+    [NSApp hide:nil];
+}
+- (void)settings:(id)sender {
+    if (connected || waiting || isLocked())
+        return;
+    nextTry = 0;
+    note = nil;
+    updateMenus();
+    MWEndpoint *updated = [status editEndpoint:endpoint];
+    if (!updated)
+        return;
+    endpoint = updated;
+    tries = 0;
+    start();
+}
+- (void)connect:(id)sender {
+    if (!endpoint) {
+        [self settings:sender];
+        return;
+    }
+    if (!connected) {
+        tries = 0;
+        start();
+        return;
+    }
+    [status orderOut:nil];
+    raiseLocally(twins[front] ?: twins.allValues.firstObject);
+}
+- (void)stop:(id)sender {
+    if (!connected && !waiting && nextTry <= 0) {
+        [NSApp terminate:nil];
+        return;
+    }
+    disconnect();
+    state = @"已断开";
+    showStatus();
+}
+- (void)quit:(id)sender {
+    [NSApp terminate:nil];
+}
+- (void)pick:(NSMenuItem *)item {
+    Twin *w = twins[item.representedObject];
+    if (!w)
+        return;
+    [status orderOut:nil];
+    BOOL restore = [w.row[@"mini"] boolValue] || [w.row[@"hidden"] boolValue];
+    if (!restore)
+        raiseLocally(w);
+    focusWindow(w, restore);
+}
+- (void)full:(id)sender {
+    [keyTwin() toggleFullScreen:nil];
+}
+- (void)relay:(NSMenuItem *)sender {
+    Twin *w = keyTwin();
+    NSDictionary *m = sender.representedObject;
+    if (sender.enabled && [w.row[@"id"] isEqual:m[@"id"]] && [w.row[@"pid"] isEqual:m[@"pid"]])
+        command(w, @"menu", m);
+}
+- (void)applicationDidFinishLaunching:(NSNotification *)n {
+    signal(SIGPIPE, SIG_IGN);
+    twins = [NSMutableDictionary dictionary];
+    endpoint = [MWEndpoint readFromURL:MWEndpoint.settingsURL];
+    status = [[MWConnectionPanel alloc] initWithTarget:controller];
+    menus();
+    installKeys();
+    [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification
+                                                    object:nil
+                                                     queue:nil
+                                                usingBlock:^(NSNotification *n) {
+                                                    menuDepth++;
+                                                }];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidEndTrackingNotification
+                                                    object:nil
+                                                     queue:nil
+                                                usingBlock:^(NSNotification *n) {
+                                                    menuDepth = MAX(0, menuDepth - 1);
+                                                }];
+    [NSApp activateIgnoringOtherApps:YES];
+    showStatus();
+    start();
+    repeat(.1, ^{
+        if ((waiting || connected) && isLocked()) {
+            disconnect();
+            paused = YES;
+            state = @"锁屏后已断开";
+            return;
+        }
+        if (paused && !isLocked()) {
+            paused = NO;
+            showStatus();
+        }
+        if (nextTry && now() >= nextTry)
+            start();
+        if (waiting && now() - lastBeat > 12) {
+            fail(@"连接远程 Mac 超时", YES);
+            return;
+        }
+        if (connected) {
+            static double ping;
+            if (now() - ping > 1.3) {
+                ping = now();
+                [linkSession post:@{@"op" : @"ping"}];
+            }
+            if (now() - lastBeat > 7 || (live && now() - live > 10)) {
+                fail(@"远端暂无响应", YES);
+                return;
+            }
+            if (now() - sampleTime > 1.75) {
+                delivery = video[@"width"]
+                               ? [NSString stringWithFormat:@"HEVC   %@ × %@   ·   %.1f 帧/秒送显", video[@"width"],
+                                                            video[@"height"], delivered / (now() - sampleTime)]
+                               : @"正在更新预览";
+                if (video[@"id"] && delivery.length)
+                    [twins[video[@"id"]].contentView setAccessibilityHelp:delivery];
+                delivered = 0;
+                sampleTime = now();
+            }
+            position();
+        }
+        if (dirty)
+            menus();
+        if (status.visible)
+            displayStatus();
+    });
+}
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
+    if (!connected) {
+        if (!waiting) {
+            tries = 0;
+            start();
+        }
+        showStatus();
+    } else if (!keyTwin()) {
+        Twin *w = twins[front];
+        if (w.ready)
+            raiseLocally(w);
+        else
+            showStatus();
+    }
+    return NO;
+}
+- (void)applicationWillResignActive:(NSNotification *)n {
+    releaseKeys();
+}
+- (void)applicationWillTerminate:(NSNotification *)n {
+    shuttingDown = YES;
+    disconnect();
+}
+- (void)linkFailed:(NSString *)message {
+    fail(message, YES);
+}
+- (void)receive:(NSDictionary *)m {
+    NSString *event = m[@"event"];
+    lastBeat = now();
+    if ([event isEqual:@"hello"]) {
+        if ([m[@"v"] intValue] != MWProtocolVersion) {
+            fail(@"请更新两端应用", NO);
+            return;
+        }
+        if ([m[@"locked"] boolValue]) {
+            fail(@"请先解锁远程 Mac", NO);
+            return;
+        }
+        if ([m[@"busy"] boolValue]) {
+            fail(@"远程 Mac 已有其他连接", YES);
+            return;
+        }
+        if (![m[@"ax"] boolValue] || ![m[@"sc"] boolValue]) {
+            fail(@"请在远端检查录屏和辅助功能授权", NO);
+            return;
+        }
+        tries = 0;
+        waiting = NO;
+        connected = YES;
+        activity =
+            [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
+                                                         reason:@"显示远程应用窗口"];
+        state = @"已连接远程 Mac";
+        updateMenus();
+        return;
+    }
+    if ([event isEqual:@"error"]) {
+        fail(@"远端窗口采集失败", YES);
+        return;
+    }
+    if ([event isEqual:@"list"])
+        listing(m);
+    if ([event isEqual:@"menus"] && [front isEqual:m[@"id"]] && [twins[front].row[@"pid"] isEqual:m[@"pid"]]) {
+        remoteMenus = m[@"items"];
+        updateMenus();
+    }
+    if ([event isEqual:@"fallback"])
+        note = @"视频编码暂不可用，正在更新预览。";
+    if ([event isEqual:@"ack"] && ![m[@"result"] isEqual:@"ok"] && ![m[@"result"] isEqual:@"performed"] &&
+        ![m[@"op"] isEqual:@"up"])
+        note = @"上次操作未通过，请重新选中目标窗口。";
+}
+- (void)preview:(NSData *)data header:(MWHeader)h {
+    Twin *w = twins[@(h.wid)];
+    if (!w || h.epoch < w.birth || isLocked())
+        return;
+    if (w.epoch && [video[@"id"] isEqual:@(h.wid)] && now() - lastFrame < 1.8)
+        return;
+    [w still:data];
+}
+- (void)present:(CMSampleBufferRef)s header:(MWHeader)h {
+    Twin *w = twins[@(h.wid)];
+    if (!w || w.epoch > h.epoch || !connected)
+        return;
+    if (h.epoch < laneEpoch)
+        return;
+    w.epoch = h.epoch;
+    laneEpoch = h.epoch;
+    [w presentSample:s];
+    delivered++;
+    lastFrame = now();
+}
+@end
+int main(void) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        controller = [Controller new];
+        NSApp.delegate = controller;
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [NSApp run];
+        return 0;
+    }
+}
