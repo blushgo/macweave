@@ -1,4 +1,5 @@
 #import "Windows.h"
+#import "Candidates.h"
 #import "Language.h"
 #import "ConnectionPanel.h"
 
@@ -36,6 +37,7 @@ void afterTransition(Twin *changed) {
     });
 }
 void releaseKeys(void) {
+    hideCandidates();
     if (armed)
         [linkSession post:@{@"op" : @"release"}];
     applied = nil;
@@ -286,6 +288,7 @@ static void listing(NSDictionary *msg) {
     applying = YES;
     NSNumber *selected = msg[@"front"];
     if (![front isEqual:selected]) {
+        hideCandidates();
         front = selected;
         remoteMenus = nil;
         updateMenus();
@@ -560,6 +563,8 @@ static void position(void) {
         fail(@"远端窗口采集失败", YES);
         return;
     }
+    if ([event isEqual:@"candidates"] && connected && [m[@"id"] isEqual:front] && armed == twins[front])
+        showCandidates(armed, m);
     if ([event isEqual:@"list"])
         listing(m);
     if ([event isEqual:@"menus"] && [front isEqual:m[@"id"]] && [twins[front].row[@"pid"] isEqual:m[@"pid"]]) {

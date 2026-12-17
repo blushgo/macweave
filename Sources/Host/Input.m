@@ -1,5 +1,6 @@
 #import "Access.h"
 #import "Language.h"
+#import "Candidates.h"
 static pid_t pointerOwner;
 static unsigned pointerWindow;
 static CGPoint lastPoint;
@@ -32,6 +33,7 @@ static void key(pid_t p, int code, BOOL down, uint64_t flags, BOOL repeatKey) {
     CFRelease(e);
 }
 void releaseInput(void) {
+    stopCandidates();
     if (pressed >= 0 && pointerOwner > 0)
         mouse(pointerOwner, lastPoint, pressed, pressed ? kCGEventRightMouseUp : kCGEventLeftMouseUp, @{});
     pressed = -1;
@@ -62,6 +64,8 @@ static NSString *input(NSDictionary *d, id w, pid_t p, unsigned i) {
         NSString *lang = d[@"lang"];
         if (![@[ @"P", @"A" ] containsObject:lang])
             return @"unsupported";
+        if (![lang isEqual:@"P"])
+            stopCandidates();
         if (!priorLanguage)
             priorLanguage = language();
         if (selectLang(lang)) {
@@ -83,7 +87,10 @@ static NSString *input(NSDictionary *d, id w, pid_t p, unsigned i) {
             held[@(keyCode)] = @(p);
         else
             [held removeObjectForKey:@(keyCode)];
-        key(p, keyCode, down, [d[@"flags"] unsignedLongLongValue], [d[@"repeat"] boolValue]);
+        uint64_t flags = [d[@"flags"] unsignedLongLongValue];
+        key(p, keyCode, down, flags, [d[@"repeat"] boolValue]);
+        if (down && [appliedLanguage isEqual:@"P"] && !(flags & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl)))
+            candidatesAfterKey(p, i);
         return @"ok";
     }
     CGRect r = box(w);
@@ -161,6 +168,8 @@ NSString *operate(NSDictionary *d, id w) {
             releaseInput();
         return @"focus";
     }
+    if ([t isEqual:@"candidateClick"])
+        return pressed < 0 ? chooseCandidate(d, p, i) : @"busy";
     BOOL fs = [av(w, @"AXFullScreen") boolValue];
     if ([t isEqual:@"menu"])
         return performMenu(d, p, i);

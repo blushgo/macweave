@@ -41,10 +41,10 @@ If the SSH check fails, resolve the connection or host identity issue first. Mac
 
 - Click a window to focus it. Input waits for matching focus on the host. Move by dragging an empty part of the title bar and resize from the bottom-right corner.
 - Use the remote app menus or its red, yellow and green controls. **远程窗口** lists remote windows and restores minimized ones. **Control-Command-F** requests full screen. Switch local Spaces as usual.
-- Enable ABC and Simplified Pinyin on both Macs for input source synchronization. Some candidate panels and transient UI are outside the captured window.
+- Enable ABC and Simplified Pinyin on both Macs. Update both apps to see the host's compact horizontal Pinyin candidate strip next to the editing window. Use a number key to select a word, or click a candidate and press Space to confirm. Escape cancels composition. Expanded panels and third-party input methods may be unavailable.
 - **Command-comma** opens connection status. **断开连接** disconnects. **Command-Q** quits the client and leaves the host apps running.
 
-The foreground window gets one hardware HEVC stream targeting 60 fps, up to a 5K pixel budget. Background windows receive periodic JPEG previews. The client reports frames submitted to the display layer. This measurement cannot establish the physical refresh rate or input latency.
+The foreground window gets one hardware HEVC stream targeting 60 fps, up to a 5K pixel budget. The client disables extra system shadows on mirrored windows to reduce compositing work. Background windows receive periodic JPEG previews. The client reports frames submitted to the display layer. This measurement cannot establish the physical refresh rate or input latency.
 
 MacWeave uses private macOS interfaces for some window, Space and virtual display operations. Changes to macOS can break them. Preview-only windows, protected content and login screens may be unavailable for interaction. There is no audio, shared clipboard, file transfer or full desktop stream.
 
