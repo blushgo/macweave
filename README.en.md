@@ -11,7 +11,7 @@ Keep your editor open on one Mac and place a browser from another Mac next to it
 
 ## Build
 
-Use two unlocked Apple silicon Macs running macOS 15 or newer, with the intended users signed in. Building requires Xcode and the macOS SDK. The apps use Objective-C and system frameworks. The current UI is in Simplified Chinese.
+Use two Apple silicon Macs running macOS 15 or newer, with the intended users signed in. Unlock both Macs for initial setup. Building requires Xcode and the macOS SDK. The apps use Objective-C and system frameworks. The current UI is in Simplified Chinese.
 
 ```sh
 git clone https://github.com/blushgo/macweave.git
@@ -38,6 +38,8 @@ The script produces locally signed, unnotarized bundles in `build/`. To build on
 If the SSH check fails, resolve the connection or host identity issue first. MacWeave never accepts a new host key on your behalf. Rebuilding either app may require granting permissions again.
 
 ## Work across windows
+
+With both apps updated, you can connect while the signed-in host is locked, provided it is reachable and authorized. If it locks during a session, the client closes the mirrors and waits. Unlock the host to reconnect and refresh the window list automatically. Choose **断开连接** to cancel. Locking the client disconnects it. MacWeave does not show the lock screen or accept a login password.
 
 - Click a window to focus it. Input waits for matching focus on the host. Move by dragging an empty part of the title bar and resize from the bottom-right corner.
 - Use the remote app menus or its red, yellow and green controls. **远程窗口** lists remote windows and restores minimized ones. **Control-Command-F** requests full screen. Switch local Spaces as usual.

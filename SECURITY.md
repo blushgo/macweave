@@ -6,6 +6,7 @@
 
 - 仅向可信设备和账户开放 SSH。确认主机指纹，妥善保管密钥。不要把网络地址、私钥或 SSH 配置提交到仓库。
 - 连接前关闭敏感窗口。窗口最小化、切到其他空间或放到后台均不能替代访问控制。
+- 远端锁屏会暂停同步，已验证的客户端可以保持连接并在解锁后自动恢复。若希望解锁后仍停止共享，请在本机点击「断开连接」或退出客户端。
 - 客户端绑定指定的本机 IPv4 地址。实际网络路径由系统路由决定。填写雷雳网桥地址后，仍应在系统中确认所用接口。
 - 需要停止共享时，从客户端断开。若要撤销后续访问，移除发送端的录屏和辅助功能权限，并检查该 SSH 账户的授权密钥。
 
@@ -20,6 +21,10 @@
 Use MacWeave only on machines you own or have permission to control. Screen Recording and Accessibility are powerful, session-wide grants. **A user with SSH access to the authorized account may be able to start the host.** There is no second pairing step or per-app sharing list. Limit SSH access, verify host keys and close sensitive windows before connecting.
 
 The session includes pixels, window titles, geometry, menus, focus, pointer and keyboard events. Preview-only windows can still expose content. The app does not record session contents, install a login item or start an additional network listener. Binding a source address does not enforce a physical network route. To revoke access, review both macOS permissions and authorized SSH keys.
+
+## When the host locks
+
+An authenticated viewer can wait while the host is locked. Sharing pauses on lock and resumes automatically after unlock. Disconnect or quit the viewer to prevent automatic resumption.
 
 ## Reporting issues
 

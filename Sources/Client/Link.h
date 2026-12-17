@@ -13,6 +13,7 @@
 @interface Link : NSObject
 @property(weak) id<LinkEvents> delegate;
 - (void)openEndpoint:(MWEndpoint *)endpoint;
+- (void)pauseInput;
 - (void)post:(NSDictionary *)msg;
 - (void)close;
 @end
