@@ -12,8 +12,11 @@ static inline uint32_t MWLoginEpoch(id value) {
     return [value isEqual:@(n)] ? n : 0;
 }
 
+static inline BOOL MWLoginRequest(id op) {
+    return [op isEqual:@"loginFrame"] || [op isEqual:@"loginPreview"];
+}
 static inline BOOL MWLoginCommand(id op) {
-    return [op isEqual:@"loginFrame"] || [op isEqual:@"loginPress"] || [op isEqual:@"loginEnd"];
+    return MWLoginRequest(op) || [op isEqual:@"loginPress"] || [op isEqual:@"loginEnd"];
 }
 static inline BOOL MWLoginUUID(id value) {
     return [value isKindOfClass:NSString.class] && [value length] == 36 &&

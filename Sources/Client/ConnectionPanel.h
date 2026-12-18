@@ -1,5 +1,6 @@
 #pragma once
 #import <AppKit/AppKit.h>
+#import <CoreMedia/CoreMedia.h>
 #import "Endpoint.h"
 
 typedef NS_ENUM(NSInteger, MWHomeMode) {
@@ -12,6 +13,8 @@ typedef NS_ENUM(NSInteger, MWHomeMode) {
 - (instancetype)initWithTarget:(id)target;
 - (void)renderDevices:(NSArray<NSDictionary *> *)rows selected:(NSString *)identifier;
 - (void)renderPreview:(NSImage *)picture locked:(BOOL)locked;
+- (BOOL)presentLoginPreview:(CMSampleBufferRef)sample;
+- (void)clearLoginPreview;
 - (void)renderDevice:(MWEndpoint *)endpoint
                 mode:(MWHomeMode)mode
                state:(NSString *)state

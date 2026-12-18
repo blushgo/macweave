@@ -3,6 +3,8 @@
 #import "SettingsWindow.h"
 #import "ConnectionPanel.h"
 #import "VideoProfile.h"
+#import "LoginSample.h"
+#import "VideoSurface.h"
 #import "../Sources/Host/HostSettings.m"
 #include <assert.h>
 
@@ -308,11 +310,28 @@ static void home(NSString *style) {
     [panel renderPreview:frame locked:NO];
     assert(preview.image);
     [panel renderDevices:@[testRow(0, @"已锁屏", NO, YES), second, third] selected:@"0"];
-    [panel renderDevice:peer mode:MWCanViewLogin state:@"已锁屏" sharing:@"已暂停共享" video:nil latency:nil
-                   hint:@"可查看远程 Mac 的系统锁屏。解锁后将自动恢复连接。"];
+    [panel renderDevice:peer mode:MWCanViewLogin state:@"已锁屏" sharing:@"锁屏预览 · 只读" video:nil latency:nil
+                   hint:@"双击预览或点「查看锁屏」打开登录窗口。解锁后自动恢复桌面。"];
     assert(!preview.image);
     verify(panel, @"Home-locked", style);
+    CMSampleBufferRef sample = createTestLoginSample(1280, 720);
+    NSWindowSharingType sharing = panel.sharingType;
+    assert([panel presentLoginPreview:sample]);
+    [panel renderPreview:frame locked:YES];
+    AVSampleBufferDisplayLayer *player = (id)preview.layer.sublayers.lastObject;
+    assert([player isKindOfClass:AVSampleBufferDisplayLayer.class] && !preview.image);
+    assert([player.videoGravity isEqual:AVLayerVideoGravityResizeAspect] && panel.sharingType == NSWindowSharingNone);
+    [panel setContentSize:NSMakeSize(1050, 748)];
+    [panel.contentView layoutSubtreeIfNeeded];
+    assert([panel presentLoginPreview:sample] && CGRectEqualToRect(player.frame, preview.bounds));
+    [panel renderDevice:peer mode:MWLocked state:@"已锁屏" sharing:@"已暂停共享" video:nil latency:nil hint:@""];
+    assert(!player.superlayer && !preview.image && ![panel presentLoginPreview:sample] && panel.sharingType == sharing);
+    [panel renderDevice:peer mode:MWCanViewLogin state:@"已锁屏" sharing:@"已暂停共享" video:nil latency:nil hint:@""];
+    assert([panel presentLoginPreview:sample]);
+    player = (id)preview.layer.sublayers.lastObject;
     [panel renderDevices:@[] selected:nil];
+    assert(!player.superlayer && ![panel presentLoginPreview:sample] && !preview.accessibilityHelp);
+    CFRelease(sample);
     assert(!preview.image && !table.numberOfRows && requests == before);
     [panel close];
 }

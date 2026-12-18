@@ -14,7 +14,7 @@
 
 ## 锁屏交互
 
-默认只等待。远端明确开启锁屏交互和主屏共享、排除列表为空时，已认证的客户端会在前台自动请求系统登录进程的画面。这会尝试唤醒显示器，并可能在本机显示远端账户名称、头像和锁屏提示。后台客户端会等到切回前台再请求。默认须本人单独启用键盘。认证始终由远程 macOS 完成。
+默认只等待。远端明确开启锁屏交互和主屏共享、排除列表为空时，已认证的客户端会在前台自动请求系统登录进程的画面。设备列表中所选设备的只读预览和独立锁屏窗口都可能唤醒远端显示器，并在本机显示远端账户名称、头像和锁屏提示。预览不接收键鼠输入，也不触发自动解锁。切走或换设备时清空预览，后台客户端会等到切回前台再请求。默认须本人在独立窗口中启用键盘。认证始终由远程 macOS 完成。
 
 **自动解锁默认关闭。** 开启后，能使用本机已解锁会话的人可能直接打开远端桌面。工作机与个人机之间尤其应考虑这项风险。密码只在本机菜单明确设置，写入用户默认的本地文件钥匙串。自动读取不要求每次再次验证身份。稳定的应用签名很重要。自动解锁的偏好设置只保留开关、随机标识、钥匙串路径摘要和连接绑定摘要。
 
@@ -67,6 +67,8 @@ The session includes pixels, window titles, geometry, menus, focus, pointer and 
 Nearby search browses local Bonjour SSH services on demand. A service name or a viewer-reported host name is only a label. Verify SSH host keys independently. The device list stores display names, account names, IPs, local identifiers, order, favorites and the default device. Background sessions still receive previews. Disconnect to stop sharing.
 
 ## When the host locks
+
+The selected device can show a read-only preview of the filtered system login process while the device list is in front. This uses the same host permissions as the lock viewer and may wake the display and reveal account details. The host issues no keyboard tickets for this view. Leaving the list or changing devices clears the preview. Viewing it never starts automatic unlock.
 
 An authenticated viewer can wait while the host is locked. Sharing pauses on lock and resumes automatically after unlock. Disconnect from either end or quit the viewer to prevent automatic resumption. Manual disconnect can optionally request a lock if desktop sharing and lock interaction are allowed. This is off by default. Check the result before relying on it.
 

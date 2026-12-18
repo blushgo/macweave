@@ -5,6 +5,7 @@
 
 // One 5K frame's worth of pixels, in either orientation. NV12 needs even dimensions.
 enum { MWLoginWidth = 2560, MWLoginHeight = 1440, MWLoginFPS = 30 };
+enum { MWLoginPreviewWidth = 1280, MWLoginPreviewHeight = 720, MWLoginPreviewFPS = 6 };
 enum { MWMaxEdge = 5120, MWMaxPixels = 5120 * 2880 };
 
 static inline bool MWValidVideoSize(int width, int height) {
