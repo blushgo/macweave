@@ -11,7 +11,7 @@ void notifyClient(NSDictionary *msg);
 @property(nonatomic, copy) NSDictionary *profile;
 - (void)follow:(SCWindow *)w scale:(CGFloat)scale;
 - (void)followDesktop:(SCContentFilter *)filter size:(CGSize)size;
-- (BOOL)followLogin:(SCContentFilter *)filter size:(CGSize)size epoch:(uint32_t)epoch
+- (BOOL)followLogin:(SCContentFilter *)filter size:(CGSize)size epoch:(uint32_t)epoch preview:(BOOL)preview
              valid:(BOOL (^)(void))valid;
 - (BOOL)renewLogin;
 - (BOOL)loginReady;

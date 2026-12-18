@@ -113,7 +113,7 @@ static BOOL loginContent(CVPixelBufferRef p) {
     return !stale && MWLoginFresh(self.lease, now()) && _loginValid && _loginValid();
 }
 - (BOOL)open:(SCContentFilter *)filter queue:(dispatch_queue_t)queue {
-    int fps = _loginValid ? MWLoginFPS : _fps;
+    int fps = _fps;
     NSDictionary *spec =
         @{(__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder : @YES};
     OSStatus r = VTCompressionSessionCreate(NULL, _width, _height, kCMVideoCodecType_HEVC,
@@ -298,7 +298,7 @@ static BOOL loginContent(CVPixelBufferRef p) {
 - (void)followDesktop:(SCContentFilter *)filter size:(CGSize)size {
     [self followID:MWDesktopID size:size window:nil filter:filter];
 }
-- (BOOL)followLogin:(SCContentFilter *)filter size:(CGSize)size epoch:(uint32_t)epoch
+- (BOOL)followLogin:(SCContentFilter *)filter size:(CGSize)size epoch:(uint32_t)epoch preview:(BOOL)preview
              valid:(BOOL (^)(void))valid {
     [self stop];
     if (!filter || !epoch || !valid || !valid() || !MWValidVideoSize(size.width, size.height) ||
@@ -308,6 +308,7 @@ static BOOL loginContent(CVPixelBufferRef p) {
     v.width = size.width;
     v.height = size.height;
     v.wid = MWLoginID;
+    v.fps = preview ? MWLoginPreviewFPS : MWLoginFPS;
     v.epoch = epoch;
     v.loginValid = valid;
     v.lease = now();

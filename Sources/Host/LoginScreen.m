@@ -78,7 +78,7 @@ static BOOL automaticLayout(void) {
     pid_t owner;
     CGDirectDisplayID screen;
     uint32_t epoch;
-    BOOL capturing, submitted, checkingLease;
+    BOOL capturing, submitted, checkingLease, preview;
     VideoLane *lane;
     IOPMAssertionID viewerHold;
 }
@@ -137,9 +137,12 @@ static BOOL automaticLayout(void) {
                                                            includingApplications:@[ login ] exceptingWindows:@[]];
                 filter.includeMenuBar = NO;
                 CGSize points = main.frame.size;
-                CGFloat scale = MIN(MWLoginWidth / points.width, MWLoginHeight / points.height);
+                CGFloat width = session->preview ? MWLoginPreviewWidth : MWLoginWidth;
+                CGFloat height = session->preview ? MWLoginPreviewHeight : MWLoginHeight;
+                CGFloat scale = MIN(width / points.width, height / points.height);
                 VideoLane *video = [VideoLane new];
-                BOOL ok = [video followLogin:filter size:MWCaptureSize(points, scale) epoch:generation valid:^BOOL{
+                BOOL ok = [video followLogin:filter size:MWCaptureSize(points, scale) epoch:generation
+                                     preview:session->preview valid:^BOOL{
                     return target == MWLoginOwner() && display == CGMainDisplayID() && CGDisplayIsActive(display) &&
                            CGPreflightScreenCaptureAccess() && AXIsProcessTrusted() &&
                            [NSUserDefaults.standardUserDefaults boolForKey:MWAllowLogin];
@@ -169,21 +172,24 @@ static BOOL automaticLayout(void) {
     NSString *op = d[@"op"], *identifier = d[@"view"];
     if (!MWLoginUUID(identifier))
         return;
-    if ([op isEqual:@"loginFrame"]) {
+    if (MWLoginRequest(op)) {
+        BOOL thumbnail = [op isEqual:@"loginPreview"];
         uint32_t generation = MWLoginEpoch(d[@"epoch"]);
-        if (!generation || ([view isEqual:identifier] && (epoch != generation || now() - requested < .12)))
+        if (!generation || ([view isEqual:identifier] &&
+                            (preview != thumbnail || epoch != generation || now() - requested < .12)))
             return;
         requested = now();
         if (![view isEqual:identifier]) {
             [self invalidate];
             view = identifier;
+            preview = thumbnail;
             epoch = generation;
             if (!checkingLease)
                 [self checkLease];
             if ([d[@"wake"] isEqual:@YES])
                 viewerHold = wakeLoginDisplay();
         }
-        NSMutableDictionary *msg = [@{@"event":@"loginFrame", @"view":view, @"epoch":@(epoch)} mutableCopy];
+        NSMutableDictionary *msg = [@{@"event":op, @"view":view, @"epoch":@(epoch)} mutableCopy];
         BOOL valid = !lane || [lane renewLogin];
         uint32_t sequence = [lane loginSequence];
         if (!valid) {
@@ -191,14 +197,17 @@ static BOOL automaticLayout(void) {
             msg[@"result"] = @"expired";
         } else if (sequence) {
             msg[@"sequence"] = @(sequence);
-            previous = ticket;
-            prior = issued;
-            ticket = NSUUID.UUID.UUIDString;
-            issued = requested;
-            msg[@"ticket"] = ticket;
-            msg[@"keyboard"] = @([self allowsKeys]);
-            msg[@"autoInput"] = @([msg[@"keyboard"] boolValue] && !submitted && automaticLayout());
             msg[@"result"] = @"video";
+            // Read-only views have no input tickets, even when secure input is ready.
+            if (!preview) {
+                previous = ticket;
+                prior = issued;
+                ticket = NSUUID.UUID.UUIDString;
+                issued = requested;
+                msg[@"ticket"] = ticket;
+                msg[@"keyboard"] = @([self allowsKeys]);
+                msg[@"autoInput"] = @([msg[@"keyboard"] boolValue] && !submitted && automaticLayout());
+            }
         } else {
             if (!lane && !capturing)
                 [self startVideo];
@@ -215,7 +224,7 @@ static BOOL automaticLayout(void) {
         view = nil;
         return;
     }
-    if (![op isEqual:@"loginPress"] || !MWLoginKey(d[@"code"], d[@"flags"]))
+    if (preview || ![op isEqual:@"loginPress"] || !MWLoginKey(d[@"code"], d[@"flags"]))
         return;
     BOOL valid = MWLoginTicket(d[@"ticket"], ticket, issued, previous, prior, now());
     BOOL automatic = [d[@"automatic"] isEqual:@YES];

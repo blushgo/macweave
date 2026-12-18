@@ -16,6 +16,7 @@
 @property(copy) NSDictionary *profile;
 - (void)openEndpoint:(MWEndpoint *)endpoint syncWindows:(BOOL)enabled;
 - (void)pauseInput;
+- (uint32_t)nextLoginEpoch;
 - (void)post:(NSDictionary *)msg;
 - (void)close;
 @end

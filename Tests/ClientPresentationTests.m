@@ -4,6 +4,7 @@
 #import "Windows.h"
 #import "LoginWindow.h"
 #import "AutoUnlock.h"
+#import "LoginSample.h"
 #include <assert.h>
 
 static BOOL localLock, active;
@@ -229,6 +230,117 @@ static void login(void) {
         assert(controller->connected && !controller->resumeBinding && handoffs == 1);
         [controller disconnect];
     }
+}
+
+// Drive the device list with a synthetic locked session. No window server or SSH.
+@interface TestHome : NSObject
+@property(getter=isKeyWindow) BOOL keyWindow;
+@property BOOL visible;
+@property NSUInteger samples;
+@end
+@implementation TestHome
+- (BOOL)isVisible { return self.visible; }
+- (BOOL)isMiniaturized { return NO; }
+- (NSWindowOcclusionState)occlusionState { return NSWindowOcclusionStateVisible; }
+- (void)makeKeyAndOrderFront:(id)sender { self.keyWindow = self.visible = YES; }
+- (void)orderOut:(id)sender { self.keyWindow = self.visible = NO; }
+- (void)renderPreview:(NSImage *)image locked:(BOOL)locked { assert(!image); }
+- (void)renderDevice:(MWEndpoint *)d mode:(MWHomeMode)m state:(NSString *)s sharing:(NSString *)a
+               video:(NSString *)v latency:(NSString *)l hint:(NSString *)h {}
+- (BOOL)presentLoginPreview:(CMSampleBufferRef)sample { _samples++; return YES; }
+- (void)clearLoginPreview { _samples = 0; }
+@end
+
+static void loginThumbnail(void) {
+    int before = prepared, opened = presentations;
+    TestHome *home = [TestHome new];
+    status = (id)home;
+    [home makeKeyAndOrderFront:nil];
+    active = controller->connected = YES;
+    TestLink *wire = [TestLink new];
+    controller->linkSession = wire;
+    [controller receive:@{@"event":@"locked", @"loginVideo":@YES, @"loginView":@YES, @"loginPreview":@YES}];
+    [controller tick];
+    assert(!controller->loginWindow && home.keyWindow && presentations == opened);
+    NSDictionary *request = wire.messages.firstObject;
+    assert([request[@"op"] isEqual:@"loginPreview"] && [request[@"epoch"] unsignedIntValue]);
+    assert(!request[@"ticket"] && !request[@"automatic"] && prepared == before);
+    CMSampleBufferRef sample = createTestLoginSample(1280, 720);
+    MWHeader h = {.wid=MWLoginID, .kind=MWLoginVideo, .epoch=[request[@"epoch"] unsignedIntValue], .sequence=1};
+    [controller present:sample header:h];
+    [controller present:sample header:h];
+    assert(home.samples == 1);
+    home.keyWindow = NO;
+    [controller tick];
+    assert(!home.samples);
+    assert([wire.messages.lastObject[@"op"] isEqual:@"loginEnd"]);
+    assert([wire.messages.lastObject[@"view"] isEqual:request[@"view"]]);
+    home.keyWindow = YES;
+    [controller tick];
+    NSDictionary *again = wire.messages.lastObject;
+    assert([again[@"op"] isEqual:@"loginPreview"] && ![again[@"view"] isEqual:request[@"view"]]);
+    assert([again[@"epoch"] unsignedIntValue] > [request[@"epoch"] unsignedIntValue]);
+    [controller present:sample header:h];
+    assert(!home.samples);
+    h.epoch = [again[@"epoch"] unsignedIntValue];
+    [controller present:sample header:h];
+    assert(home.samples == 1);
+    [controller receive:@{@"event":@"loginPreview", @"result":@"expired",
+                          @"view":request[@"view"], @"epoch":request[@"epoch"]}];
+    assert(home.samples == 1);
+    [controller receive:@{@"event":@"loginPreview", @"result":@"expired",
+                          @"view":again[@"view"], @"epoch":again[@"epoch"]}];
+    assert(!home.samples && [wire.messages.lastObject[@"op"] isEqual:@"loginEnd"]);
+    [controller tick];
+    NSDictionary *retry = wire.messages.lastObject;
+    assert([retry[@"epoch"] unsignedIntValue] > h.epoch && [retry[@"wake"] isEqual:@NO]);
+    [controller present:sample header:h];
+    assert(!home.samples);
+    h.epoch = [retry[@"epoch"] unsignedIntValue];
+    [controller present:sample header:h];
+    assert(home.samples == 1);
+    CFRelease(sample);
+    [controller viewLogin:nil];
+    assert(!home.samples);
+    assert([wire.messages.lastObject[@"op"] isEqual:@"loginEnd"]);
+    assert(!home.visible && presentations == opened + 1 && prepared == before);
+    [controller disconnect];
+    [home makeKeyAndOrderFront:nil];
+    controller->waiting = controller->foregroundConnect = YES;
+    controller->linkSession = [TestLink new];
+    [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@YES, @"holding":@YES,
+                          @"ax":@YES, @"sc":@YES, @"loginVideo":@YES, @"loginView":@YES, @"loginPreview":@YES,
+                          @"unlockAccount":@"tester"}];
+    assert(!home.visible && prepared == before + 1 && !controller->loginPreview);
+    [controller disconnect];
+    // A preview-capable peer with no matching enrollment stays in the device list.
+    [home makeKeyAndOrderFront:nil];
+    controller->waiting = controller->foregroundConnect = YES;
+    controller->linkSession = [TestLink new];
+    [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@YES, @"holding":@YES,
+                          @"ax":@YES, @"sc":@YES, @"loginVideo":@YES, @"loginView":@YES, @"loginPreview":@YES,
+                          @"unlockAccount":@"other"}];
+    [controller tick];
+    assert(home.keyWindow && prepared == before + 1 && !controller->loginWindow && controller->loginPreview);
+    [controller applicationWillResignActive:nil];
+    active = NO;
+    [controller tick];
+    assert(!controller->loginPreview);
+    active = YES;
+    [controller applicationDidBecomeActive:nil];
+    [controller tick];
+    assert(controller->loginPreview && !controller->loginWindow && prepared == before + 1);
+    TestController *original = (id)controller;
+    TestController *other = [TestController new];
+    [other activateSession];
+    assert(!original->loginPreview && original->remoteLocked);
+    [original activateSession];
+    [controller tick];
+    assert(controller->loginPreview && prepared == before + 1);
+    [controller receive:@{@"event":@"unlocked"}];
+    assert(!controller->loginPreview && controller->nextTry > 0 && !controller->remoteLocked);
+    [controller disconnect];
+    status = nil;
 }
 
 static void windowSync(void) {
@@ -499,6 +611,7 @@ static void windows(void) {
 int main(void) {
     @autoreleasepool {
         login();
+        loginThumbnail();
         windowSync();
         homeNavigation();
         multiSession();

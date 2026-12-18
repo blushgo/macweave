@@ -7,7 +7,6 @@
 #import "VideoSize.h"
 
 // The macOS login UI is rendered by the other Mac. There is no local password field.
-static uint32_t nextEpoch;
 @implementation MWLoginWindow {
     __weak Link *connection;
     NSView *screenImage;
@@ -226,9 +225,7 @@ static uint32_t nextEpoch;
         return;
     if (!view) {
         view = NSUUID.UUID.UUIDString;
-        epoch = ++nextEpoch;
-        if (!epoch)
-            epoch = ++nextEpoch;
+        epoch = [connection nextLoginEpoch];
     }
     requested = now();
     [connection post:@{@"op":@"loginFrame", @"view":view, @"epoch":@(epoch), @"wake":@(restarts == 0)}];

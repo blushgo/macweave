@@ -12,6 +12,7 @@
     atomic_bool closed, inputPaused;
     atomic_int backlog;
     atomic_uint inputGeneration;
+    uint32_t loginEpoch;
     double idr;
 }
 - (void)openEndpoint:(MWEndpoint *)endpoint syncWindows:(BOOL)enabled {
@@ -135,6 +136,12 @@
 }
 - (void)pauseInput {
     inputPaused = YES;
+}
+// The interactive viewer and read-only preview share this link's ordered decoder.
+- (uint32_t)nextLoginEpoch {
+    if (!++loginEpoch)
+        ++loginEpoch;
+    return loginEpoch;
 }
 - (void)post:(NSDictionary *)msg {
     NSString *op = msg[@"op"];

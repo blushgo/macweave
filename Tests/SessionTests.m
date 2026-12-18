@@ -4,7 +4,7 @@
 
 int main(void) {
     @autoreleasepool {
-        for (NSString *op in @[@"loginFrame", @"loginPress", @"loginEnd"]) {
+        for (NSString *op in @[@"loginFrame", @"loginPreview", @"loginPress", @"loginEnd"]) {
             assert(MWCanPost(YES, op) && !MWCanPost(NO, op));
         }
         for (NSString *op in @[@"transfer", @"down", @"key", @"lang", @"menu", @"appAudio", @"hello"]) {

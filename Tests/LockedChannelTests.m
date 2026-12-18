@@ -41,7 +41,7 @@ static int simulateLock(void) { lockAttempts++; lockedSignal = YES; return 0; }
 @implementation MWLoginScreen
 - (void)handle:(NSDictionary *)d reply:(void (^)(NSDictionary *))reply {
     loginRequests++;
-    reply(@{@"event" : @"loginFrame"});
+    reply(@{@"event" : d[@"op"]});
 }
 @end
 
@@ -89,6 +89,7 @@ int main(int argc, char **argv) {
         assert([reply[@"videoSettings"] isEqual:@YES] && [reply[@"shareDesktop"] boolValue] == MWDesktopAllowed);
         assert([reply[@"loginVideo"] boolValue] == allowed);
         assert([reply[@"loginView"] boolValue] == (lockedSignal && allowed));
+        assert([reply[@"loginPreview"] isEqual:@(lockedSignal && allowed)]);
         assert([reply[@"unlockAccount"] isEqual:(allowed ? NSUserName() : @"")]);
         assert(!lockAttempts && [reply[@"visibility"] isEqual:@YES]);
         assert(stopping ? !MWViewerLabel : [MWViewerLabel isEqual:@"Sample Viewer"]);
@@ -127,6 +128,7 @@ int main(int argc, char **argv) {
             handle(@{@"op":@"unlockHandoff"});
             assert(holds == 1 && !releases);
             handle(@{@"op" : @"loginFrame"});
+            handle(@{@"op" : @"loginPreview"});
             handle(@{@"op" : @"loginPress"});
             assert(!loginRequests && !inputs);
             dispatch_suspend(writer);
@@ -135,7 +137,9 @@ int main(int argc, char **argv) {
             lockedSignal = YES;
             handle(@{@"op" : @"key"});
             dispatch_resume(writer);
-            assert([expect(@"locked")[@"loginView"] boolValue] && stops == 1);
+            NSDictionary *lockNotice = expect(@"locked");
+            assert([lockNotice[@"loginView"] boolValue] && stops == 1);
+            assert([lockNotice[@"loginPreview"] isEqual:@YES]);
             assert(releases == 1);
         }
         assert(phase == MWWaitingForUnlock && indicatorWaiting);
@@ -147,12 +151,13 @@ int main(int argc, char **argv) {
         assert(!inputs && !loginRequests);
         trusted = NO;
         handle(@{@"op" : @"loginFrame"});
+        handle(@{@"op" : @"loginPreview"});
         assert(!loginRequests);
         trusted = YES;
-        handle(@{@"op" : @"loginFrame"});
+        handle(@{@"op" : @"loginPreview"});
         assert(loginRequests == (int)allowed);
         if (allowed)
-            expect(@"loginFrame");
+            expect(@"loginPreview");
         NSString *submitted = [scenario isEqual:@"locked"] ? NSUUID.UUID.UUIDString : nil;
         if (submitted)
             [loginScreen setValue:submitted forKey:@"submittedTicket"];

@@ -11,6 +11,7 @@
 #import "TransferUI.h"
 #import "AudioPlayer.h"
 #import "LoginWindow.h"
+#import "LoginPreview.h"
 #import "AutoUnlock.h"
 #import "UnlockPanel.h"
 #import <Carbon/Carbon.h>
@@ -52,7 +53,8 @@ void updateMenus(void) { dirty = YES; }
     int delivered, tries, extra, latestSeq;
     BOOL waiting, connected, started, paused, applying;
     BOOL remoteLocked;
-    BOOL canViewLogin;
+    BOOL canViewLogin, canPreviewLogin;
+    MWLoginPreview *loginPreview;
     MWLoginWindow *loginWindow;
     MWAutoUnlock *autoUnlock;
     BOOL unlockAccountMatches, foregroundConnect;
@@ -230,6 +232,15 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
         return @"正在重连";
     return waiting ? @"正在连接" : @"未连接";
 }
+- (BOOL)previewInFront {
+    return self.isSelected && !shuttingDown && remoteLocked && canPreviewLogin && linkSession &&
+           NSApp.active && status.keyWindow && status.visible && !status.miniaturized &&
+           (status.occlusionState & NSWindowOcclusionStateVisible) && !isLocked();
+}
+- (void)endLoginPreview {
+    [loginPreview stop];
+    loginPreview = nil;
+}
 - (void)tick {
     if ((waiting || connected || nextTry > 0) && isLocked()) {
         if (self.isSelected)
@@ -252,6 +263,13 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
     if (lockDeadline && now() > lockDeadline) {
         [self fail:@"未确认远端锁定" retry:NO];
         return;
+    }
+    if ([self previewInFront]) {
+        if (!loginPreview)
+            loginPreview = [[MWLoginPreview alloc] initWithLink:linkSession panel:status];
+        [loginPreview tick];
+    } else {
+        [self endLoginPreview];
     }
     if (self.isSelected)
         [loginWindow tick];
@@ -293,6 +311,7 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
 - (void)applicationWillResignActive:(NSNotification *)n {
     foregroundConnect = NO;
     resumeBinding = nil;
+    [self endLoginPreview];
     [self releaseKeys];
 }
 - (void)afterTransition:(Twin *)changed {
@@ -551,8 +570,9 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
             break;
         case MWLocked:
         case MWCanViewLogin:
-            scope = @"已暂停共享";
-            hint = canViewLogin ? @"可查看远程 Mac 的系统锁屏。解锁后将自动恢复连接。"
+            scope = canPreviewLogin ? @"锁屏预览 · 只读" : @"已暂停共享";
+            hint = canPreviewLogin ? @"双击预览或点「查看锁屏」打开登录窗口。解锁后自动恢复桌面。"
+                 : canViewLogin ? @"可查看远程 Mac 的系统锁屏。解锁后将自动恢复连接。"
                                 : @"远端未启用锁屏交互。请在远程 Mac 上解锁，随后会自动恢复连接。";
             break;
         case MWDiscovering: hint = @"正在获取远端共享信息…"; break;
@@ -760,6 +780,7 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
 - (BOOL)presentLogin {
     if (!self.isSelected || !remoteLocked || !canViewLogin || !linkSession || shuttingDown || isLocked())
         return NO;
+    [self endLoginPreview];
     if (!loginWindow) {
         loginWindow = [[MWLoginWindow alloc] initWithLink:linkSession target:self];
         if (!loginWindow)
@@ -775,6 +796,7 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
 - (void)awaitUnlock:(NSDictionary *)packet initial:(BOOL)initial {
     remoteLocked = YES;
     canViewLogin = [packet[@"loginView"] isEqual:@YES] && [packet[@"loginVideo"] isEqual:@YES];
+    canPreviewLogin = canViewLogin && [packet[@"loginPreview"] isEqual:@YES];
     waiting = YES;
     tries = 0;
     state = @"远程 Mac 已锁屏";
@@ -784,8 +806,12 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
         return;
     // Do not wake the remote display or take focus behind another application.
     [preferences orderOut:nil];
-    if (NSApp.active && [self presentLogin]) {
-        if (initial && unlockAccountMatches && [autoUnlock matches:linkSession.unlockBinding])
+    // Keep a focused list in place unless an explicit connection qualifies
+    // for the original one-shot unlock in the interactive viewer.
+    BOOL offer = initial && NSApp.active && canViewLogin && unlockAccountMatches &&
+                 [autoUnlock matches:linkSession.unlockBinding];
+    if (NSApp.active && (offer || !canPreviewLogin || !status.keyWindow) && [self presentLogin]) {
+        if (offer)
             [loginWindow prepareAutoUnlock:autoUnlock];
         return;
     }
@@ -796,6 +822,7 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
         [status orderFront:nil];
 }
 - (void)retireLogin {
+    [self endLoginPreview];
     loginWindow.delegate = nil;
     [loginWindow close];
     loginWindow = nil;
@@ -808,7 +835,7 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
     [self retireLogin];
     unlockAccountMatches = foregroundConnect = NO;
     resumeBinding = nil;
-    canViewLogin = NO;
+    canViewLogin = canPreviewLogin = NO;
     waiting = NO;
     remoteLocked = NO;
     nextTry = 0;
@@ -1268,7 +1295,7 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
 }
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
     [self updateVisibility];
-    if (self.isSelected && remoteLocked && !loginWindow)
+    if (self.isSelected && remoteLocked && !loginWindow && !(canPreviewLogin && status.visible))
         [self presentLogin];
     [self completeDockSelection];
 }
@@ -1302,6 +1329,10 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
         return;
     }
     if (remoteLocked) {
+        if ([event isEqual:@"loginPreview"]) {
+            [loginPreview receive:m];
+            return;
+        }
         if (self.isSelected)
             [loginWindow receiveLogin:m];
         if ([event isEqual:@"pong"])
@@ -1446,7 +1477,9 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
 }
 - (void)present:(CMSampleBufferRef)s header:(MWHeader)h {
     if (h.kind == MWLoginVideo) {
-        if (self.isSelected && remoteLocked && canViewLogin && !shuttingDown && h.wid == MWLoginID)
+        if (loginPreview && [self previewInFront])
+            [loginPreview present:s header:h];
+        else if (self.isSelected && remoteLocked && canViewLogin && !shuttingDown && h.wid == MWLoginID)
             [loginWindow present:s epoch:h.epoch sequence:h.sequence];
         return;
     }
@@ -1618,11 +1651,17 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
 - (void)showSettings:(id)sender { [controller showSettings:sender]; }
 - (void)viewLogin:(id)sender { [controller viewLogin:sender]; }
 - (void)windowWillClose:(NSNotification *)n {
-    if (n.object == status)
+    if (n.object == status) {
+        [controller endLoginPreview];
         [status renderPreview:nil locked:NO];
+    }
 }
 - (void)windowDidBecomeKey:(NSNotification *)n { updateMenus(); }
-- (void)windowDidResignKey:(NSNotification *)n { updateMenus(); }
+- (void)windowDidResignKey:(NSNotification *)n {
+    if (n.object == status)
+        [controller endLoginPreview];
+    updateMenus();
+}
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
     signal(SIGPIPE, SIG_IGN);
     self.store = [MWDeviceStore new];

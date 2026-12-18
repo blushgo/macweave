@@ -53,12 +53,42 @@ static IOReturn fixtureDrop(IOPMAssertionID value) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wincomplete-implementation"
 @implementation VideoLane
-- (instancetype)init { abort(); }
+- (BOOL)renewLogin { return YES; }
+- (uint32_t)loginSequence { return 7; }
+- (BOOL)loginReady { abort(); } // A thumbnail must never ask for keyboard readiness.
+- (void)stop {}
 @end
 #pragma clang diagnostic pop
 
+static void previewOnly(void) {
+    MWLoginScreen *screen = [MWLoginScreen new];
+    NSString *view = NSUUID.UUID.UUIDString;
+    NSDictionary *request = @{@"op":@"loginPreview", @"view":view, @"epoch":@2, @"wake":@NO};
+    __block int replies = 0;
+    void (^reply)(NSDictionary *) = ^(NSDictionary *packet) {
+        assert([packet[@"event"] isEqual:@"loginPreview"] && [packet[@"view"] isEqual:view]);
+        assert(!packet[@"ticket"] && !packet[@"keyboard"] && !packet[@"autoInput"]);
+        if (replies++)
+            assert([packet[@"sequence"] isEqual:@7]);
+    };
+    [screen handle:request reply:reply];
+    assert(replies == 1);
+    [screen setValue:[VideoLane new] forKey:@"lane"];
+    instant += .3;
+    [screen handle:request reply:reply];
+    assert(replies == 2);
+    instant += .3;
+    [screen handle:@{@"op":@"loginFrame", @"view":view, @"epoch":@2, @"wake":@YES} reply:reply];
+    [screen handle:@{@"op":@"loginPress", @"view":view, @"code":@36, @"flags":@0,
+                     @"ticket":NSUUID.UUID.UUIDString, @"automatic":@YES} reply:reply];
+    assert(!screen.submittedTicket && replies == 2 && !holds && !wakes);
+    [screen handle:@{@"op":@"loginEnd", @"view":view} reply:reply];
+    assert(![screen valueForKey:@"lane"]);
+}
+
 int main(void) {
     @autoreleasepool {
+        previewOnly();
         MWLoginScreen *screen = [MWLoginScreen new];
         NSString *view = NSUUID.UUID.UUIDString;
         NSDictionary *request = @{@"op":@"loginFrame", @"view":view, @"epoch":@1, @"wake":@YES};

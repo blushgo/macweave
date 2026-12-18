@@ -7,7 +7,7 @@ case "${1:-all}" in
   *) echo "Usage: bash Tools/build.sh [host|client|display|all]" >&2; exit 2 ;;
 esac
 
-version=0.3.0
+version=0.3.1
 minimum_os=15.0
 flags=(-fobjc-arc -O2 -Wall -Wno-unused-function -Wno-deprecated-declarations
        "-mmacosx-version-min=$minimum_os" -ISources/Common)
@@ -40,7 +40,7 @@ bundle() {
 <key>CFBundleIconFile</key><string>MacWeave</string>
 <key>CFBundleExecutable</key><string>$binary</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
-<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleVersion</key><string>4</string>
 <key>LSMinimumSystemVersion</key><string>$minimum_os</string>
 <key>LSUIElement</key><$hidden/>
 <key>NSHighResolutionCapable</key><true/>$network

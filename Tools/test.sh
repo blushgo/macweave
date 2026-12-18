@@ -16,7 +16,7 @@ xcrun clang "${flags[@]}" "${libs[@]}" -framework AVFoundation Tests/SharingTest
 build/SharingTests
 xcrun clang "${flags[@]}" "${libs[@]}" Tests/SessionTests.m -o build/SessionTests
 build/SessionTests
-xcrun clang "${flags[@]}" "${libs[@]}" -framework ApplicationServices \
+xcrun clang "${flags[@]}" "${libs[@]}" -framework ApplicationServices -framework AVFoundation -framework CoreMedia -framework CoreVideo \
   Tests/SettingsTests.m Sources/Client/SettingsWindow.m Sources/Client/ConnectionPanel.m \
   Sources/Client/Endpoint.m -o build/SettingsTests
 if [[ "${MW_TEST_APPKIT:-0}" == 1 ]]; then build/SettingsTests; fi

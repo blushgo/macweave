@@ -1,5 +1,6 @@
 #import "ConnectionPanel.h"
 #import "SettingsForm.h"
+#import "VideoSurface.h"
 
 enum { SidebarWidth = 232, MinSidebar = 206, MinDetail = 500 };
 
@@ -65,6 +66,9 @@ static NSView *metric(NSString *name, NSString *icon, NSTextField **field) {
     BOOL updating;
     NSView *details, *empty, *placeholder;
     NSImageView *preview, *art;
+    AVSampleBufferDisplayLayer *loginPlayer;
+    NSUInteger loginSamples;
+    NSWindowSharingType priorSharing;
     NSTextField *device, *address, *badge, *network, *sharing, *video, *latency, *hint, *prompt, *emptyHint;
     NSButton *primary, *secondary, *firstDevice;
     MWHomeMode currentMode;
@@ -214,8 +218,10 @@ static NSView *metric(NSString *name, NSString *icon, NSTextField **field) {
     selected = choice;
     // The old mode belongs to the previous device. Wait for the controller's
     // detail update before accepting another thumbnail.
-    if (switched)
+    if (switched) {
+        [self clearLoginPreview];
         currentMode = MWNeedsEndpoint;
+    }
     if (switched || ![selected[@"online"] boolValue])
         [self renderPreview:nil locked:NO];
 
@@ -251,6 +257,7 @@ static NSView *metric(NSString *name, NSString *icon, NSTextField **field) {
     if (!updating && index >= 0 && index < devices.count && _deviceAction) {
         NSString *identifier = devices[index][@"id"];
         if (![selected[@"id"] isEqual:identifier]) {
+            [self clearLoginPreview];
             [self renderPreview:nil locked:NO];
             _deviceAction(@"select", identifier);
         }
@@ -415,6 +422,39 @@ static NSView *metric(NSString *name, NSString *icon, NSTextField **field) {
     if (!details.hidden && primary.enabled)
         [primary performClick:nil];
 }
+- (BOOL)presentLoginPreview:(CMSampleBufferRef)sample {
+    if (!sample || currentMode != MWCanViewLogin || !selected || details.hidden)
+        return NO;
+    if (!loginPlayer) {
+        preview.image = nil;
+        priorSharing = self.sharingType;
+        self.sharingType = NSWindowSharingNone;
+        preview.accessibilityLabel = @"锁屏预览";
+        loginPlayer = MWAttachPlayer(preview, YES);
+    }
+    if (!MWPresentVideo(preview, loginPlayer, sample))
+        return NO;
+    loginSamples++;
+    if (loginPlayer.readyForDisplay) {
+        placeholder.hidden = YES;
+        CVImageBufferRef image = CMSampleBufferGetImageBuffer(sample);
+        preview.accessibilityHelp = [NSString stringWithFormat:@"只读 · HEVC %zu × %zu · %lu 帧",
+            CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image), (unsigned long)loginSamples];
+    }
+    return YES;
+}
+- (void)clearLoginPreview {
+    if (!loginPlayer)
+        return;
+    [loginPlayer flushAndRemoveImage];
+    [loginPlayer removeFromSuperlayer];
+    loginPlayer = nil;
+    loginSamples = 0;
+    preview.accessibilityHelp = nil;
+    preview.accessibilityLabel = @"桌面预览";
+    self.sharingType = priorSharing;
+    placeholder.hidden = NO;
+}
 - (void)renderPreview:(NSImage *)picture locked:(BOOL)locked {
     locked = locked || currentMode == MWLocked || currentMode == MWCanViewLogin;
     BOOL offline = currentMode == MWDisconnected || currentMode == MWNeedsEndpoint;
@@ -423,10 +463,11 @@ static NSView *metric(NSString *name, NSString *icon, NSTextField **field) {
         picture = nil;
     if (preview.image != picture)
         preview.image = picture;
-    placeholder.hidden = picture != nil;
+    placeholder.hidden = picture != nil || loginPlayer.readyForDisplay;
     if (picture)
         return;
-    NSString *message = locked ? @"锁屏期间已隐藏预览" : offline ? @"连接后可查看桌面预览" :
+    NSString *message = currentMode == MWCanViewLogin ? @"双击查看系统锁屏" :
+        locked ? @"远程 Mac 已锁屏" : offline ? @"连接后可查看桌面预览" :
         busy ? @"正在等待连接…" : currentMode == MWDesktopClosed ? @"暂无预览，双击打开桌面" :
         currentMode == MWDesktopOpen ? @"暂无预览，双击返回桌面" :
         currentMode == MWDesktopStarting || currentMode == MWDiscovering ? @"正在获取桌面预览…" : @"远程 Mac 未共享桌面";
@@ -446,6 +487,8 @@ static NSView *metric(NSString *name, NSString *icon, NSTextField **field) {
     BOOL locked = mode == MWLocked || mode == MWCanViewLogin;
     BOOL busy = mode == MWRetrying || mode == MWConnecting;
     currentMode = mode;
+    if (mode != MWCanViewLogin)
+        [self clearLoginPreview];
     if (locked || offline || busy || !preview.image)
         [self renderPreview:nil locked:locked];
     details.hidden = setup;

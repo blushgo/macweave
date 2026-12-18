@@ -154,6 +154,7 @@ static void checkSession(void) {
         stopSharing();
         showHostStatus();
         enqueue(message(@{@"event" : @"locked", @"loginView" : @(loginEnabled()),
+                          @"loginPreview" : @(loginEnabled()),
                           @"loginVideo" : @(loginEnabled())}), MWStatus);
     } else {
         enqueue(message(submitted ? @{@"event":@"unlocked", @"submittedTicket":submitted} :
@@ -198,6 +199,7 @@ static void handle(NSDictionary *d) {
             @"holding" : @(phase == MWWaitingForUnlock),
             @"unlockAccount" : loginEnabled() ? NSUserName() : @"",
             @"loginVideo" : @(loginEnabled()),
+            @"loginPreview" : @(phase == MWWaitingForUnlock && loginEnabled()),
             @"loginView" : @(phase == MWWaitingForUnlock && loginEnabled())
         }), MWStatus);
         if (phase == MWRefused) {
@@ -256,7 +258,7 @@ static void handle(NSDictionary *d) {
             loginScreen = nil;
             return;
         }
-        if (!loginScreen && [op isEqual:@"loginFrame"])
+        if (!loginScreen && MWLoginRequest(op))
             loginScreen = [MWLoginScreen new];
         [loginScreen handle:d reply:^(NSDictionary *packet) {
             checkSession();
