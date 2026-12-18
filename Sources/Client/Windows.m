@@ -1,6 +1,7 @@
 #import "Windows.h"
 #import "Desktop.h"
 #import "DesktopView.h"
+#import "TransferUI.h"
 static NSRect screenFrame(void) {
     return NSScreen.screens.firstObject.frame;
 }
@@ -74,6 +75,26 @@ static void pointer(Twin *w, NSEvent *e, NSString *t) {
         });
 }
 @implementation Canvas
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    if (!MWTransferAcceptsDrop() || !(sender.draggingSourceOperationMask & NSDragOperationCopy))
+        return NSDragOperationNone;
+    NSArray<NSPasteboardItem *> *items = sender.draggingPasteboard.pasteboardItems;
+    return items.count == 1 && [items.firstObject.types containsObject:NSPasteboardTypeFileURL]
+               ? NSDragOperationCopy
+               : NSDragOperationNone;
+}
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    return [self draggingEntered:sender];
+}
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender {
+    return [self draggingEntered:sender] == NSDragOperationCopy;
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    if (![self prepareForDragOperation:sender])
+        return NO;
+    NSString *value = [sender.draggingPasteboard.pasteboardItems.firstObject stringForType:NSPasteboardTypeFileURL];
+    return value.length && MWTransferDrop(self.window, [NSURL URLWithString:value]);
+}
 - (BOOL)acceptsFirstMouse:(NSEvent *)e {
     return YES;
 }
@@ -98,7 +119,7 @@ static void pointer(Twin *w, NSEvent *e, NSString *t) {
     NSPoint p = e.locationInWindow;
     NSSize s = w.contentView.bounds.size;
     _resize = s.width - p.x < 20 && p.y < 20;
-    if (![w.row[@"full"] boolValue] && (_resize || (p.y > s.height - 26 && p.x > 85))) {
+    if (!MWTransient(w.row) && ![w.row[@"full"] boolValue] && (_resize || (p.y > s.height - 26 && p.x > 85))) {
         _anchor = [w convertPointToScreen:p];
         _original = w.frame;
         w.dragging = YES;
@@ -185,10 +206,10 @@ static __weak Twin *transitioning;
     return [_row[@"id"] isEqual:@(MWDesktopID)];
 }
 - (BOOL)canBecomeKeyWindow {
-    return YES;
+    return !MWTransient(_row) || [_row[@"ax"] boolValue];
 }
 - (BOOL)canBecomeMainWindow {
-    return YES;
+    return ![_row[@"parent"] unsignedIntValue] && self.canBecomeKeyWindow;
 }
 - (void)sendEvent:(NSEvent *)e {
     if (!self.desktop && e.type == NSEventTypeLeftMouseDown && !self.changing && ![self.row[@"full"] boolValue] &&
@@ -269,11 +290,11 @@ static __weak Twin *transitioning;
             [super toggleFullScreen:sender];
         return;
     }
-    if (!_changing)
+    if (!_changing && !MWTransient(_row))
         command(self, @"full", @{@"value" : @(![_row[@"full"] boolValue])});
 }
 - (void)alignFullscreen {
-    if (self.desktop || !_row || self.miniaturized || !self.visible || !_ready || !NSApp.active)
+    if (self.desktop || !_row || MWTransient(_row) || self.miniaturized || !self.visible || !_ready || !NSApp.active)
         return;
     if (_changing && now() - _transition > 4)
         [self transitionDone];
@@ -300,7 +321,9 @@ static __weak Twin *transitioning;
                                             [row[@"ax"] boolValue]           ? @""
                                             : [row[@"otherSpace"] boolValue] ? @" 〔其他空间〕"
                                                                              : @" 〔仅预览〕"];
-    if (_changing || _dragging)
+    // A child must not be ordered independently while its owner is missing,
+    // minimized or moving to another Space.
+    if (_changing || _dragging || [row[@"parent"] unsignedIntValue])
         return;
     _indirect = YES;
     if ([row[@"hidden"] boolValue]) {
@@ -385,6 +408,12 @@ static __weak Twin *transitioning;
     _indirect = YES;
     _row = nil;
     self.delegate = nil;
+    [self.parentWindow removeChildWindow:self];
+    for (NSWindow *child in self.childWindows.copy)
+        if ([child isKindOfClass:Twin.class]) {
+            [self removeChildWindow:child];
+            [child orderOut:nil];
+        }
     if (transitioning == self)
         transitioning = nil;
     [_player flushAndRemoveImage];
@@ -416,6 +445,10 @@ Twin *createTwin(NSDictionary *r) {
     w.excludedFromWindowsMenu = YES;
     w.collectionBehavior =
         NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorFullScreenDisallowsTiling;
+    if (MWTransient(r)) {
+        w.styleMask = NSWindowStyleMaskBorderless;
+        w.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
+    }
     w.delegate = w;
     w.movable = NO;
     w.backgroundColor = NSColor.clearColor;
@@ -432,6 +465,7 @@ Twin *createTwin(NSDictionary *r) {
         w.contentMinSize = NSMakeSize(320, 180);
     }
     Canvas *canvas = [[Canvas alloc] initWithFrame:NSMakeRect(0, 0, bounds.size.width, bounds.size.height)];
+    [canvas registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
     canvas.imageScaling = desktop ? NSImageScaleProportionallyUpOrDown : NSImageScaleAxesIndependently;
     canvas.wantsLayer = YES;
     canvas.layer.cornerRadius = desktop ? 0 : 10;
@@ -471,7 +505,7 @@ void installKeys(void) {
                                                   (e.keyCode == 12 || e.keyCode == 4 || e.keyCode == 43))
                                                   return e;
                                               if (!authorized(w)) {
-                                                  if (down)
+                                                  if (down && !e.isARepeat)
                                                       focusWindow(w, NO);
                                                   return nil;
                                               }

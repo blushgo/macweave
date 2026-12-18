@@ -7,7 +7,7 @@ case "${1:-all}" in
   *) echo "Usage: bash Tools/build.sh [host|client|display|all]" >&2; exit 2 ;;
 esac
 
-version=0.1.0
+version=0.2.0
 minimum_os=15.0
 flags=(-fobjc-arc -O2 -Wall -Wno-unused-function -Wno-deprecated-declarations
        "-mmacosx-version-min=$minimum_os" -ISources/Common)
@@ -27,6 +27,7 @@ bundle() {
   mkdir -p "$contents/MacOS" "$contents/Resources"
   cp build/MacWeave.icns "$contents/Resources/"
   if [[ "$role" == Client ]]; then
+    bash Tools/build-dock.sh "$contents"
     network="<key>NSLocalNetworkUsageDescription</key><string>通过 SSH 连接已配对的 Mac，显示和控制远程窗口。</string>"
   fi
   cat > "$contents/Info.plist" <<PLIST
@@ -39,7 +40,7 @@ bundle() {
 <key>CFBundleIconFile</key><string>MacWeave</string>
 <key>CFBundleExecutable</key><string>$binary</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>LSMinimumSystemVersion</key><string>$minimum_os</string>
 <key>LSUIElement</key><$hidden/>
 <key>NSHighResolutionCapable</key><true/>$network
@@ -53,8 +54,8 @@ PLIST
     frameworks=(-framework AppKit -framework CoreGraphics)
   fi
   xcrun clang "${flags[@]}" Sources/"$role"/*.m "${frameworks[@]}" -o "$contents/MacOS/$binary"
-  codesign --force --sign - --timestamp=none "$app"
-  codesign --verify --strict "$app"
+  codesign --force --sign "${MACWEAVE_SIGN_IDENTITY:--}" --timestamp=none "$app"
+  codesign --verify --strict --deep "$app"
   echo "Built $app"
 }
 

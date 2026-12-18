@@ -3,6 +3,9 @@
 #import "Language.h"
 #import "ConnectionPanel.h"
 #import "DesktopView.h"
+#import "Dock.h"
+#import "TransferUI.h"
+#import "AudioPlayer.h"
 
 static NSMutableDictionary<NSNumber *, Twin *> *twins;
 static NSNumber *front, *lastFront;
@@ -20,6 +23,13 @@ static MWEndpoint *endpoint;
 static id controller;
 static unsigned laneEpoch;
 static id activity;
+static MWDock *dock;
+static __weak Twin *pendingDockWindow;
+static double dockDeadline;
+static BOOL canListen;
+static NSString *audioToken;
+static MWAudioPlayer *audioPlayer;
+static __weak Twin *audioWindow;
 
 void updateMenus(void) {
     dirty = YES;
@@ -31,6 +41,8 @@ void afterTransition(Twin *changed) {
         if (!connected || !NSApp.active || !target.ready || target.changing || target.miniaturized ||
             status.keyWindow || desktopLive() || !changed.row || lastRequest != mark || menuDepth)
             return;
+        if ([target.row[@"parent"] unsignedIntValue] && !target.parentWindow)
+            return;
         if (!target.keyWindow && ![target.row[@"hidden"] boolValue]) {
             target.indirect = YES;
             [target makeKeyAndOrderFront:nil];
@@ -38,7 +50,18 @@ void afterTransition(Twin *changed) {
         }
     });
 }
+static void stopAudio(void) {
+    if (!audioToken)
+        return;
+    [linkSession post:@{@"op" : @"mute"}];
+    [audioPlayer stop];
+    audioToken = nil;
+    audioPlayer = nil;
+    audioWindow = nil;
+    updateMenus();
+}
 void releaseKeys(void) {
+    stopAudio();
     hideCandidates();
     if (armed)
         [linkSession post:@{@"op" : @"release"}];
@@ -51,6 +74,8 @@ BOOL authorized(Twin *w) {
         return NO;
     if (w.desktop)
         return w == desktopWindow() && desktopReadyForInput(video);
+    if ([w.row[@"parent"] unsignedIntValue] && !w.parentWindow)
+        return NO;
     return !desktopLive() && [w.row[@"ax"] boolValue] && [w.row[@"id"] isEqual:front] && now() - w.seen < 1.7;
 }
 static void transmit(Twin *w, NSString *op, NSDictionary *data) {
@@ -90,6 +115,12 @@ void focusWindow(Twin *w, BOOL restore) {
     if (!w.row || !connected || applying || !NSApp.active || w.changing || now() - live > 2 ||
         (![w.row[@"ax"] boolValue] && ![w.row[@"otherSpace"] boolValue]))
         return;
+    Twin *modal = twins[front];
+    if ([modal.row[@"parent"] isEqual:w.row[@"id"]] && modal.parentWindow == w && modal.ready &&
+        [modal.row[@"ax"] boolValue]) {
+        [modal makeKeyAndOrderFront:nil];
+        return;
+    }
     if (!w.keyWindow && !restore) {
         w.indirect = YES;
         [w makeKeyAndOrderFront:nil];
@@ -111,13 +142,41 @@ void focusWindow(Twin *w, BOOL restore) {
     updateMenus();
 }
 static void raiseLocally(Twin *w) {
-    if (!w || !w.ready || w.miniaturized || [w.row[@"hidden"] boolValue])
+    if (!w || !w.ready || w.miniaturized || [w.row[@"hidden"] boolValue] ||
+        ([w.row[@"parent"] unsignedIntValue] && !w.parentWindow))
         return;
     w.indirect = YES;
     [w makeKeyAndOrderFront:nil];
     w.indirect = NO;
 }
+static void pickWindow(Twin *w) {
+    if (!w)
+        return;
+    [status orderOut:nil];
+    BOOL restore = [w.row[@"mini"] boolValue] || [w.row[@"hidden"] boolValue];
+    if (!restore)
+        raiseLocally(w);
+    focusWindow(w, restore);
+}
+static void updateDock(void) {
+    if (connected && !remoteLocked && MWDockEnabled())
+        [dock update:[twins.allValues valueForKey:@"row"] front:front];
+    else {
+        pendingDockWindow = nil;
+        [dock reset];
+    }
+}
+static void completeDockSelection(void) {
+    Twin *w = pendingDockWindow;
+    pendingDockWindow = nil;
+    if (w && connected && !remoteLocked && NSApp.active && now() < dockDeadline && now() - w.seen < 1.7 &&
+        w.row && twins[w.row[@"id"]] == w && MWDockEnabled() && !isLocked())
+        pickWindow(w);
+}
 static void resetWindows(void) {
+    canListen = NO;
+    pendingDockWindow = nil;
+    [dock reset];
     laneEpoch = 0;
     applying = YES;
     releaseKeys();
@@ -157,7 +216,7 @@ static void displayStatus(void) {
         note ?: (connected ? @"在「远程窗口」菜单可切换和还原远程窗口。" : @"请保持本机解锁，远程 Mac 已登录。");
     if (remoteLocked) {
         summary = @"SSH 已连接  ·  正在等待解锁";
-        detail = @"窗口同步和键鼠控制已暂停。\n在远程 Mac 上解锁后，窗口会自动恢复。";
+        detail = @"此处不显示系统密码框。请解锁远程 Mac。\n解锁后会自动恢复窗口和键鼠控制。";
         hint = @"点击「断开连接」可停止等待。";
     }
     if (!endpoint) {
@@ -227,12 +286,18 @@ static void menus(void) {
     NSMenu *app = sub(bar, @"MacWeave");
     add(app, @"连接状态…", @selector(status:), @",");
     add(app, @"连接设置…", @selector(settings:), @"").enabled = !connected && !waiting;
+    add(app, @"在程序坞中显示远程应用", @selector(toggleDock:), @"").state =
+        MWDockEnabled() ? NSControlStateValueOn : NSControlStateValueOff;
     add(app, @"连接远程 Mac", @selector(connect:), @"").enabled = endpoint && !connected && !waiting;
     add(app, @"断开连接", @selector(stop:), @"").enabled = connected || waiting || nextTry > 0;
     [app addItem:NSMenuItem.separatorItem];
     add(app, @"隐藏 MacWeave", @selector(hideApp:), @"h");
     add(app, @"退出 MacWeave", @selector(quit:), @"q");
     Twin *w = keyTwin();
+    if (connected && canListen) {
+        NSMenuItem *audio = add(app, audioToken ? @"停止收听" : @"收听当前应用的声音…", @selector(listen:), @"");
+        audio.enabled = audioToken || (authorized(w) && !w.desktop && !MWTransient(w.row));
+    }
     if (w && [front isEqual:w.row[@"id"]] && remoteMenus.count)
         populate(bar, remoteMenus, w, @[], @[]);
     NSMenu *list = sub(bar, @"远程窗口");
@@ -246,7 +311,7 @@ static void menus(void) {
     BOOL fullScreen = w.desktop ? !!(w.styleMask & NSWindowStyleMaskFullScreen) : [w.row[@"full"] boolValue];
     NSMenuItem *full = add(list, fullScreen ? @"退出全屏" : @"进入全屏", @selector(full:), @"f");
     full.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand;
-    full.enabled = w && (w.desktop || [front isEqual:w.row[@"id"]]);
+    full.enabled = w && !MWTransient(w.row) && (w.desktop || [front isEqual:w.row[@"id"]]);
     [list addItem:NSMenuItem.separatorItem];
     NSArray *ordered = [twins.allValues sortedArrayUsingComparator:^NSComparisonResult(Twin *a, Twin *b) {
         return [a.title localizedStandardCompare:b.title];
@@ -259,9 +324,12 @@ static void menus(void) {
         item.representedObject = t.row[@"id"];
         item.state = t == w ? NSControlStateValueOn : NSControlStateValueOff;
     }
+    if (connected)
+        MWTransferMenu(sub(bar, @"传送"));
     NSApp.mainMenu = bar;
 }
 static void stopViewing(void) {
+    MWTransferStop();
     if (activity) {
         [NSProcessInfo.processInfo endActivity:activity];
         activity = nil;
@@ -353,7 +421,7 @@ static void listing(NSDictionary *msg) {
         if (!k || [k isEqual:@(MWDesktopID)] || !goodRect(unpack(r[@"rect"])))
             continue;
         Twin *w = twins[k];
-        if (w && ![r[@"pid"] isEqual:w.row[@"pid"]]) {
+        if (w && (![r[@"pid"] isEqual:w.row[@"pid"]] || MWTransient(r) != MWTransient(w.row))) {
             [w discard];
             w = nil;
             [twins removeObjectForKey:k];
@@ -369,19 +437,48 @@ static void listing(NSDictionary *msg) {
         [w applyRow:r];
     }
     for (Twin *w in twins.allValues)
-        if (now() - w.seen > 1.25 && !w.changing) {
+        if (!w.changing && ((MWTransient(w.row) && w.seen < live) || now() - w.seen > 1.25)) {
             [twins removeObjectForKey:w.row[@"id"]];
             [w discard];
             updateMenus();
         }
+    syncChildWindows(twins);
     applying = NO;
+    updateDock();
 }
 static double coldUntil;
+static void hintVisibleWindow(void) {
+    static double lastHint;
+    static uint32_t old;
+    if (!NSApp.active || isLocked() || status.keyWindow || !started)
+        return;
+    // Occlusion changes during a Space transition, sometimes before the
+    // destination window becomes key. Prefer it over a regular secondary.
+    Twin *second = nil;
+    for (Twin *t in twins.allValues) {
+        if ([t.row[@"id"] isEqual:video[@"id"]] || !t.visible || t.miniaturized ||
+            !(t.occlusionState & NSWindowOcclusionStateVisible) || [t.row[@"hidden"] boolValue])
+            continue;
+        if (t.keyWindow || [t.row[@"full"] boolValue]) {
+            second = t;
+            break;
+        }
+        if (!second || t.frame.size.width * t.frame.size.height > second.frame.size.width * second.frame.size.height)
+            second = t;
+    }
+    unsigned key = [second.row[@"id"] unsignedIntValue];
+    if (key && (key != old || now() - lastHint > .38)) {
+        transmit(second, @"preheat", nil);
+        lastHint = now();
+    }
+    old = key;
+}
 // Opening AppKit windows on an adjacent Space during a fullscreen transition
 // can bring the desktop forward. Let the initial window set settle first.
 static void position(void) {
     if (!connected || !NSApp.active || applying || menuDepth)
         return;
+    syncChildWindows(twins);
     Twin *w = twins[front];
     BOOL ready = YES;
     for (Twin *t in twins.allValues)
@@ -404,9 +501,11 @@ static void position(void) {
     if (desktopLive() || desktopSpaceActive())
         lastFront = front;
     finishDesktopRestore(w);
+    if ([w.row[@"parent"] unsignedIntValue] && !w.parentWindow)
+        w = nil;
     if (!w && !started)
         for (Twin *t in twins.allValues)
-            if (t.ready && !t.miniaturized && ![t.row[@"hidden"] boolValue]) {
+            if (t.ready && !t.miniaturized && ![t.row[@"hidden"] boolValue] && !MWTransient(t.row)) {
                 w = t;
                 break;
             }
@@ -420,7 +519,7 @@ static void position(void) {
                 [t orderFront:nil];
         raiseLocally(w);
         applying = NO;
-        lastFront = front;
+        lastFront = w.row[@"id"];
     } else if (started && w.ready && ![front isEqual:lastFront] && !status.keyWindow && now() - lastRequest > .32) {
         lastFront = front;
         raiseLocally(w);
@@ -493,14 +592,42 @@ static void position(void) {
     [NSApp terminate:nil];
 }
 - (void)pick:(NSMenuItem *)item {
-    Twin *w = twins[item.representedObject];
-    if (!w)
+    pickWindow(twins[item.representedObject]);
+}
+- (void)listen:(id)sender {
+    if (audioToken) {
+        stopAudio();
         return;
-    [status orderOut:nil];
-    BOOL restore = [w.row[@"mini"] boolValue] || [w.row[@"hidden"] boolValue];
-    if (!restore)
-        raiseLocally(w);
-    focusWindow(w, restore);
+    }
+    Twin *w = keyTwin();
+    if (!canListen || !authorized(w) || w.desktop || MWTransient(w.row))
+        return;
+    NSAlert *ask = [NSAlert new];
+    ask.messageText = @"收听当前远程应用的声音？";
+    ask.informativeText = @"会播放此应用所有窗口的声音。切换焦点或断开连接时停止，不使用麦克风。";
+    [ask addButtonWithTitle:@"取消"];
+    [ask addButtonWithTitle:@"收听"];
+    if (ask.runModal != NSAlertSecondButtonReturn || !canListen || !authorized(w) || twins[front] != w)
+        return;
+    MWAudioPlayer *player = [MWAudioPlayer new];
+    if (![player start]) {
+        note = @"没有可用的音频输出。";
+        showStatus();
+        return;
+    }
+    audioPlayer = player;
+    audioWindow = w;
+    audioToken = NSUUID.UUID.UUIDString;
+    transmit(w, @"appAudio", @{@"token" : audioToken});
+    updateMenus();
+}
+- (void)toggleDock:(id)sender {
+    MWSetDockEnabled(!MWDockEnabled());
+    updateDock();
+    updateMenus();
+}
+- (void)applicationDidBecomeActive:(NSNotification *)notification {
+    completeDockSelection();
 }
 - (void)full:(id)sender {
     [keyTwin() toggleFullScreen:nil];
@@ -514,6 +641,21 @@ static void position(void) {
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
     signal(SIGPIPE, SIG_IGN);
     twins = [NSMutableDictionary dictionary];
+    NSURL *helpers = [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Contents/Helpers"];
+    dock = [[MWDock alloc] initWithHelpers:helpers pick:^(pid_t pid, NSNumber *window, NSNumber *owner) {
+        Twin *w = twins[window];
+        if (!connected || remoteLocked || ![w.row[@"pid"] isEqual:owner] || isLocked())
+            return;
+        NSRunningApplication *source = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+        if (!source || source.terminated)
+            return;
+        pendingDockWindow = w;
+        dockDeadline = now() + 1.;
+        if (NSApp.active)
+            completeDockSelection();
+        else if (![NSRunningApplication.currentApplication activateFromApplication:source options:0])
+            pendingDockWindow = nil;
+    }];
     endpoint = [MWEndpoint readFromURL:MWEndpoint.settingsURL];
     status = [[MWConnectionPanel alloc] initWithTarget:controller];
     menus();
@@ -575,6 +717,9 @@ static void position(void) {
                 sampleTime = now();
             }
             updateDesktopMode();
+            if (audioToken && (!authorized(audioWindow) || audioWindow != twins[front]))
+                stopAudio();
+            hintVisibleWindow();
             position();
         }
         if (dirty)
@@ -650,6 +795,8 @@ static void position(void) {
         tries = 0;
         waiting = NO;
         connected = YES;
+        MWTransferStart(linkSession, m[@"transfer"]);
+        canListen = [m[@"appAudio"] isEqual:@YES];
         activity =
             [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
                                                          reason:@"显示远程应用窗口"];
@@ -661,6 +808,20 @@ static void position(void) {
         return;
     if ([event isEqual:@"locked"]) {
         awaitUnlock();
+        return;
+    }
+    if ([event isEqual:@"audioStopped"] && [audioToken isEqual:m[@"token"]]) {
+        stopAudio();
+        return;
+    }
+    if ([event isEqual:@"appAudio"]) {
+        if ([audioToken isEqual:m[@"token"]] && [front isEqual:m[@"id"]] && audioWindow == twins[front] &&
+            authorized(audioWindow))
+            [audioPlayer play:m[@"pcm"]];
+        return;
+    }
+    if ([event isEqual:@"transfer"]) {
+        MWTransferReceive(m);
         return;
     }
     if ([event isEqual:@"error"]) {

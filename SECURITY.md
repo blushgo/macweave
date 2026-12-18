@@ -16,13 +16,17 @@
 
 ## 数据范围
 
+Host 中的排除列表按完整 Bundle ID 匹配，忽略大小写。非空时暂停整个主屏共享并略过身份不明的应用。修改后请断开重连。不同 Bundle ID 的辅助进程需要分别排除。其他应用转述的内容、菜单和截图仍可能暴露敏感信息。请在共享前核对范围。排除列表无法限制同一 SSH 用户直接操作自己的文件或更改偏好。
+
+应用名和 Bundle ID 可用于本机程序坞。退出客户端或远端锁屏会关闭入口，系统仍可能保留最近使用的项目。剪贴板、文件和应用声音分别默认关闭。Host 放开某项后，获准的 SSH 客户端能够请求相应数据。自带客户端还要求手动选择，其他客户端未必有相同确认步骤。传送纯文本会替换接收方的剪贴板。文件上传到远端收件箱，下载只接收发件箱中唯一的非隐藏文件。已经保存的文件不会随断开连接自动删除。声音可能包含同一应用所有窗口的对话或媒体。
+
 可选的 [MacWeave Display](docs/headless-display.md) 独立于远控会话。只有主动运行 `bash Tools/display-login.sh enable` 才会安装当前用户的显示登录项。它只创建虚拟屏，无需录屏或辅助功能权限。
 
 会话通过系统 OpenSSH 传输窗口画面、标题、布局、菜单、焦点信息和交互事件。客户端发送物理按键、修饰键及指针事件。标记为「仅预览」的窗口仍可能有画面。应用尝试遮蔽能识别的最近项目与服务子菜单，无法覆盖所有语言和自定义菜单。
 
 简体拼音的候选条也可能包含个人信息。输入时，发送端会单独发送与当前应用匹配的小型浮动窗口画面。匹配依赖系统窗口层级和位置，同一应用的相似浮层也可能被识别为候选条。
 
-本机配置只包含用户名和两个 IPv4 地址。应用没有保存会话画面、菜单或按键的功能，不新增网络监听端口，也不安装登录项。系统级日志、崩溃报告和其他应用的行为不由 MacWeave 控制。
+连接文件只包含用户名和两个 IPv4 地址。共享开关、排除列表和程序坞偏好分别保留在各自 Mac 的用户设置中。应用没有保存会话画面、菜单或按键的功能，不新增网络监听端口，也不安装登录项。系统级日志、崩溃报告和其他应用的行为不由 MacWeave 控制。
 
 ## Sharing the desktop
 
@@ -32,7 +36,9 @@ Sharing the primary display is opt-in. When enabled, the connected viewer can se
 
 The optional [display login script](docs/headless-display.md#english) installs a per-user LaunchAgent only when explicitly enabled. It starts the virtual display owner without starting a remote session.
 
-Use MacWeave only on machines you own or have permission to control. Screen Recording and Accessibility are powerful, session-wide grants. **A user with SSH access to the authorized account may be able to start the host.** There is no second pairing step or per-app sharing list. Limit SSH access, verify host keys and close sensitive windows before connecting.
+Use MacWeave only on machines you own or have permission to control. Screen Recording and Accessibility are powerful, session-wide grants. **A user with SSH access to the authorized account may be able to start the host.** There is no second pairing step. Limit SSH access, verify host keys and close sensitive windows before connecting.
+
+Host exclusions match bundle IDs exactly, ignoring case. Reconnect to apply changes. Custom exclusions suspend the whole desktop. Separate helpers and content visible in other applications can still expose data. App names may appear in the Dock and system history. The host separately opts in to application audio, clipboard and file transfer. The included viewer requires manual actions, but any trusted SSH client can request enabled capabilities. Audio may include every window of the selected app. Clipboard transfers replace the destination text. Files are sent to `~/MacWeave/Inbox` or retrieved from the single visible file in `~/MacWeave/Outbox`. Saved files persist after disconnect.
 
 The session includes pixels, window titles, geometry, menus, focus, pointer and keyboard events. Preview-only windows can still expose content. During Simplified Pinyin input, the host also sends images of the candidate strip. Another small panel from the same app with matching geometry and window level could appear there. The app does not record session contents, install a login item or start an additional network listener. Binding a source address does not enforce a physical network route. To revoke access, review both macOS permissions and authorized SSH keys.
 

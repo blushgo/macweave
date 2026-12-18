@@ -22,6 +22,8 @@ bash Tools/build.sh
 
 The script produces locally signed, unnotarized bundles in `build/`. To build on each Mac separately, pass `host` or `client` to the build script.
 
+Signing defaults to ad hoc. Set `MACWEAVE_SIGN_IDENTITY` in your local environment to use an existing personal signing identity for all bundles. To install a build, quit that component and run `bash Tools/install.sh host` on the host or `bash Tools/install.sh client` on the client. The installer verifies the bundle and prints the backup path when replacing a previous version. To roll back, quit the app, move the new copy aside and put the backup at the original app path. Login items and permissions are managed separately.
+
 For a headless host, [MacWeave Display](docs/headless-display.md#english) can maintain a 2560 × 1440 HiDPI desktop at 60 Hz across disconnects. Only the optional display component starts at GUI login, and only after explicit opt-in.
 
 ## Connect
@@ -58,7 +60,11 @@ With both apps updated, you can connect while the signed-in host is locked, prov
 
 The foreground window gets one hardware HEVC stream targeting 60 fps, up to a 5K pixel budget. The client disables extra system shadows on mirrored windows to reduce compositing work. Background windows receive periodic JPEG previews. The client reports frames submitted to the display layer. This measurement cannot establish the physical refresh rate or input latency.
 
-MacWeave uses private macOS interfaces for some window, Space and virtual display operations. Changes to macOS can break them. The desktop reflects the current Space on the primary display. The viewer does not support login or lock screen interaction, protected content, audio, shared clipboard or file transfer.
+The Dock and ⌘Tab can show one entry per eligible remote app, up to 24. Turn this off in the MacWeave menu. Quitting an entry hides it for the session and leaves the remote app running.
+
+Configure excluded bundle IDs on the host and reconnect. Any custom exclusion suspends whole-display sharing. Application audio, manual clipboard text (16 KiB) and individual files (1 MiB) require explicit opt-in on both ends. See [privacy and limits](SECURITY.md).
+
+MacWeave uses private macOS interfaces for some window, Space and virtual display operations. Changes to macOS can break them. The desktop reflects the current Space on the primary display. The viewer does not support login or lock screen interaction or protected content.
 
 To uninstall, disconnect, revoke app permissions, remove both apps and delete the client settings at `~/Library/Application Support/MacWeave/Endpoint.plist`. See [security and privacy](SECURITY.md).
 

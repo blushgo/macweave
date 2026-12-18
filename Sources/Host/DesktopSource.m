@@ -3,15 +3,9 @@
 #import "VideoSize.h"
 #import <Carbon/Carbon.h>
 
-static BOOL protectedApp(NSString *identifier) {
-    return [identifier hasPrefix:@"io.github.blushgo.macweave."] ||
-           [identifier hasPrefix:@"com.apple.LocalAuthentication"] ||
-           [@[ @"com.apple.loginwindow", @"com.apple.SecurityAgent", @"com.apple.authorizationhost",
-               @"com.apple.UserNotificationCenter" ] containsObject:identifier];
-}
-
 @implementation MWDesktopSource {
     SCContentFilter *_filter;
+    NSSet *_protectedPIDs;
     CGDirectDisplayID _display;
     CGRect _bounds;
     CGSize _size;
@@ -25,14 +19,22 @@ static BOOL protectedApp(NSString *identifier) {
 }
 - (void)update:(SCShareableContent *)content lane:(VideoLane *)lane {
     SCDisplay *main = nil;
-    if ([NSUserDefaults.standardUserDefaults boolForKey:MWShareDesktop]) {
+    if (MWDesktopAllowed) {
         for (SCDisplay *display in content.displays)
             if (display.displayID == CGMainDisplayID() && CGDisplayIsActive(display.displayID)) {
                 main = display;
                 break;
             }
     }
-    if (!main || !_filter || main.displayID != _display || !CGRectEqualToRect(_bounds, main.frame)) {
+    NSMutableArray *excluded = [NSMutableArray array];
+    NSMutableSet *pids = [NSMutableSet set];
+    for (SCRunningApplication *app in content.applications)
+        if (MWProtectedApplication(app.bundleIdentifier)) {
+            [excluded addObject:app];
+            [pids addObject:@(app.processID)];
+        }
+    if (!main || !_filter || main.displayID != _display || !CGRectEqualToRect(_bounds, main.frame) ||
+        ![_protectedPIDs isEqual:pids]) {
         if (_filter) {
             if (_mode == MWViewLive) {
                 releaseInput();
@@ -43,10 +45,7 @@ static BOOL protectedApp(NSString *identifier) {
         }
         if (!main || !goodRect(main.frame))
             return;
-        NSMutableArray *excluded = [NSMutableArray array];
-        for (SCRunningApplication *app in content.applications)
-            if (protectedApp(app.bundleIdentifier))
-                [excluded addObject:app];
+        _protectedPIDs = pids;
         _filter = [[SCContentFilter alloc] initWithDisplay:main excludingApplications:excluded exceptingWindows:@[]];
         _filter.includeMenuBar = YES;
         _display = main.displayID;
@@ -80,7 +79,7 @@ static BOOL protectedApp(NSString *identifier) {
     if (!_filter || !MWDesktopRoute(_mode, _token, _display, command) || _display != CGMainDisplayID() ||
         !CGRectEqualToRect(_bounds, CGDisplayBounds(_display)) || !CGDisplayIsActive(_display) || isLocked() ||
         !AXIsProcessTrusted() || !CGPreflightScreenCaptureAccess() || IsSecureEventInputEnabled() ||
-        protectedApp([NSRunningApplication runningApplicationWithProcessIdentifier:active()].bundleIdentifier))
+        MWProtectedApplication([NSRunningApplication runningApplicationWithProcessIdentifier:active()].bundleIdentifier))
         return;
     NSDictionary *event = command[@"event"];
     if (![event isKindOfClass:NSDictionary.class])

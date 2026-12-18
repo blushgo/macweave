@@ -4,6 +4,30 @@
 #import "Bridge.h"
 #import "Catalog.h"
 #import "Session.h"
+#import "TransferServer.h"
+#import "TransferPasteboard.h"
+
+NSSet<NSString *> *MWExclusions;
+BOOL MWDesktopAllowed, MWAudioAllowed;
+static MWTransferServer *transfers;
+static NSUInteger sessionTransfers;
+static NSUInteger transferPreferences(void) {
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    return ([prefs boolForKey:MWAllowText] ? MWTransferText : 0) |
+           ([prefs boolForKey:MWAllowFiles] ? MWTransferFiles : 0);
+}
+static void loadPolicy(void) {
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    id saved = [prefs objectForKey:MWExcludedBundleIDs] ?: @"";
+    NSArray *keys = MWParseExclusions(saved);
+    MWExclusions = keys ? [NSSet setWithArray:keys] : nil;
+    MWDesktopAllowed = keys && !keys.count && [prefs boolForKey:MWShareDesktop];
+    MWAudioAllowed = keys && [prefs boolForKey:MWAllowAudio];
+    sessionTransfers = transferPreferences();
+}
+static NSUInteger allowedTransfers(void) {
+    return sessionTransfers & transferPreferences();
+}
 
 static int output = -1;
 static dispatch_queue_t writer;
@@ -34,6 +58,7 @@ void notifyClient(NSDictionary *d) {
     sendPacket(message(d));
 }
 static void stopSharing(void) {
+    transfers = nil;
     endCatalog();
     releaseInput();
     shutdownDisplays();
@@ -84,6 +109,8 @@ static void handle(NSDictionary *d) {
             @"ax" : @(ax),
             @"locked" : @(locked),
             @"busy" : @(lock < 0),
+            @"transfer" : @(phase == MWStreaming ? allowedTransfers() : 0),
+            @"appAudio" : @(phase == MWStreaming && MWAudioAllowed),
             @"holding" : @(phase == MWWaitingForUnlock)
         }), YES);
         if (phase == MWRefused) {
@@ -108,6 +135,16 @@ static void handle(NSDictionary *d) {
         heartbeat = now();
         if (queued < 1024 * 1024)
             enqueue(message(@{@"event" : @"pong"}), YES);
+        return;
+    }
+    if (phase == MWStreaming && [op isEqual:@"transfer"]) {
+        if (!transfers)
+            transfers = [[MWTransferServer alloc] initWithHome:NSFileManager.defaultManager.homeDirectoryForCurrentUser
+                                                          read:^{ return MWReadClipboard(); }
+                                                         write:^BOOL(NSString *text) { return MWWriteClipboard(text); }];
+        NSDictionary *reply = [transfers handle:d allowed:allowedTransfers() time:now()];
+        if (reply)
+            notifyClient(reply);
         return;
     }
     if (phase == MWStreaming)
@@ -141,6 +178,7 @@ static void run(NSString *token) {
         ended = YES;
     });
     repeat(.18, ^{
+        [transfers expireAt:now()];
         if (ended || now() - heartbeat > 8)
             finish();
         else
@@ -167,18 +205,55 @@ static void run(NSString *token) {
     a.informativeText =
         @"在系统设置中允许屏幕录制和辅助功能。共享主屏后，已配对的客户端还可以看到桌面、Dock 和通知，并操作主屏。";
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
-    NSButton *desktop = [NSButton checkboxWithTitle:@"同时共享主屏桌面和 Dock" target:nil action:nil];
-    desktop.state = [prefs boolForKey:MWShareDesktop] ? NSControlStateValueOn : NSControlStateValueOff;
-    [desktop sizeToFit];
-    a.accessoryView = desktop;
+    NSArray *keys = @[ MWShareDesktop, MWAllowAudio, MWAllowText, MWAllowFiles ];
+    NSArray *names = @[ @"同时共享主屏桌面和 Dock", @"允许收听当前应用的声音（包括该应用的其他窗口）",
+                        @"允许手动传送纯文本剪贴板（16 KiB）", @"允许手动传送单个文件（1 MiB）" ];
+    NSMutableArray<NSButton *> *boxes = [NSMutableArray array];
+    for (NSUInteger i = 0; i < keys.count; i++) {
+        NSButton *box = [NSButton checkboxWithTitle:names[i] target:nil action:nil];
+        box.state = [prefs boolForKey:keys[i]] ? NSControlStateValueOn : NSControlStateValueOff;
+        [boxes addObject:box];
+    }
+    NSStackView *stack = [NSStackView stackViewWithViews:boxes];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    stack.alignment = NSLayoutAttributeLeading;
+    stack.spacing = 7;
+    [stack addArrangedSubview:[NSTextField labelWithString:@"排除应用（Bundle ID，多个用逗号分隔）"]];
+    NSTextField *excluded = [NSTextField textFieldWithString:[prefs stringForKey:MWExcludedBundleIDs] ?: @""];
+    excluded.placeholderString = @"例如 com.apple.mail, com.apple.Messages";
+    excluded.lineBreakMode = NSLineBreakByClipping;
+    excluded.usesSingleLineMode = YES;
+    [excluded setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                       forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [stack addArrangedSubview:excluded];
+    [excluded.widthAnchor constraintEqualToConstant:405].active = YES;
+    NSTextField *hint = [NSTextField wrappingLabelWithString:
+        @"点「完成」后下次连接生效。设置排除项时暂停整个主屏共享，仍可看到其他应用中的引用内容。文件接收和发送目录为 ~/MacWeave/Inbox 和 ~/MacWeave/Outbox。"];
+    hint.textColor = NSColor.secondaryLabelColor;
+    hint.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    hint.preferredMaxLayoutWidth = 405;
+    [stack addArrangedSubview:hint];
+    [hint.widthAnchor constraintEqualToConstant:405].active = YES;
+    stack.frame = (NSRect){NSZeroPoint, stack.fittingSize};
+    a.accessoryView = stack;
     BOOL ax = AXIsProcessTrusted(), sc = CGPreflightScreenCaptureAccess();
     [a addButtonWithTitle:@"完成"];
     [a addButtonWithTitle:sc ? @"录屏已允许" : @"设置录屏…"];
     [a addButtonWithTitle:ax ? @"辅助功能已允许" : @"设置辅助功能…"];
     [NSApp activateIgnoringOtherApps:YES];
     NSModalResponse reply = a.runModal;
-    if (reply == NSAlertFirstButtonReturn)
-        [prefs setBool:desktop.state == NSControlStateValueOn forKey:MWShareDesktop];
+    while (reply == NSAlertFirstButtonReturn) {
+        NSArray *ids = MWParseExclusions(excluded.stringValue);
+        if (ids) {
+            [prefs setObject:[ids componentsJoinedByString:@", "] forKey:MWExcludedBundleIDs];
+            for (NSUInteger i = 0; i < keys.count; i++)
+                [prefs setBool:boxes[i].state == NSControlStateValueOn forKey:keys[i]];
+            break;
+        }
+        a.informativeText = @"排除列表有误。请填写完整的应用 Bundle ID，例如 com.apple.mail。";
+        [excluded selectText:nil];
+        reply = a.runModal;
+    }
     if (reply > NSAlertFirstButtonReturn) {
         NSButton *b = [NSButton new];
         b.tag = reply == NSAlertThirdButtonReturn;
@@ -201,6 +276,7 @@ int main(int argc, const char *argv[]) {
         id activity =
             [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
                                                          reason:@"通过 SSH 同步窗口"];
+        loadPolicy();
         run([NSString stringWithUTF8String:argv[2]]);
         [NSApp run];
         [NSProcessInfo.processInfo endActivity:activity];
