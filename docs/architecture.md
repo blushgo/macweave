@@ -24,6 +24,42 @@ flowchart LR
   Link --> View
 ```
 
+## 源码地图
+
+两端都是没有 Xcode 工程的 Objective-C 程序。[`Tools/build.sh`](../Tools/build.sh) 把 `Sources/<目标>/*.m` 编译成一个可执行文件，`Sources/Common` 只放头文件。函数声明放在与实现文件同名的头文件中，`ClientApp.h` 中的共享状态由 `Library.m` 定义。类名和公共函数使用 `MW` 前缀，较早的 `Controller`、`Link`、`Twin` 等名称保留原样。
+
+**`Sources/Client` · MacWeave.app**
+
+| 文件 | 职责 |
+| --- | --- |
+| `main.m`、`Library.h/.m`、`ClientApp.h` | 启动应用。`MWLibrary` 是应用委托，持有设备列表、每台设备的 `Controller`、菜单栏图标和程序坞菜单，并驱动 0.1 秒一次的 `tick`。`ClientApp.h` 声明当前选中的控制器、主窗口和设置窗口等共享状态。 |
+| `Controller.h/.m` | 每台 Mac 一个控制器：连接与重试、心跳、窗口清单、焦点、输入授权与主窗口状态。 |
+| `Controller+Menus.m` | 菜单栏、设置窗口，以及它们发出的动作。 |
+| `Controller+Login.m` | 锁屏预览、锁屏窗口和自动解锁登记入口。 |
+| `Controller+Messages.m` | 处理 Host 发来的消息、预览和视频帧。 |
+| `Link`、`Endpoint`、`Decoder` | 系统 SSH 进程与收发队列、连接参数校验、HEVC 解码。 |
+| `Devices`、`Discovery`、`DeviceEditor` | `Devices.plist` 与按设备的偏好域、直连网段和 Bonjour 附近设备、添加与编辑设备面板。 |
+| `ConnectionPanel`、`SettingsWindow`、`Preferences.h` | 主窗口、设置窗口、偏好键。 |
+| `Windows`、`ChildWindows.m`、`DesktopView`、`VideoSurface.h` | 独立窗口 `Twin` 与键盘监视、子窗口附着、远程桌面窗口、视频显示层。 |
+| `CandidateStrip`、`Dock`、`TransferUI`、`AudioPlayer` | 拼音候选条、程序坞入口槽位、剪贴板与文件传送、应用声音。 |
+| `LoginWindow`、`LoginPreview`、`AutoUnlock`、`UnlockPanel` | 锁屏窗口、只读锁屏预览、自动解锁的钥匙串与按键映射、登记面板。 |
+
+**`Sources/Host` · MacWeave Host.app**
+
+| 文件 | 职责 |
+| --- | --- |
+| `main.m`、`Outbox.h`、`Session.h` | 会话入口、消息分发和唯一的发送队列，锁屏等待的状态转换。 |
+| `Bridge` | 把 SSH 固定命令转接到图形会话中的发送端，限制每个用户一条会话。 |
+| `Catalog`、`WindowDiscovery.h`、`Access.h` | 窗口清单、父子关系与焦点，辅助功能查询工具。 |
+| `Input`、`SecurePointer.h`、`Menu`、`Displays` | 键鼠投递与校验、安全输入时的指针校验、应用菜单与红黄绿按钮、临时扩展屏。 |
+| `Capture`、`PreviewPolicy.h`、`DesktopSource` | ScreenCaptureKit 采集、HEVC 编码与预览调度、主屏桌面。 |
+| `Candidates`、`DockIcon.h`、`LoginScreen`、`TransferServer` | 拼音候选条采集、程序坞图标像素、锁屏视频与按键、`~/MacWeave` 收发件箱与剪贴板。 |
+| `HostSettings`、`SharingPolicy.h` | Host 设置窗口与菜单栏状态项、共享偏好与排除列表。 |
+
+**`Sources/Common`** 只放两端共用的头文件：[`Wire.h`](../Sources/Common/Wire.h) 包头与 JSON 消息，`Platform.h` 通用工具，`Desktop.h`、`VideoSize.h`、`VideoProfile.h` 桌面坐标与视频参数，`Login.h` 锁屏消息校验，`Transfer.h`、`TransferPasteboard.h`、`AppAudio.h` 可选数据，`Composition.h`、`WindowRelations.h`、`Pointer.h`、`Language.h` 候选条、窗口关系、指针与输入法规则，`DockPipe.h`、`MacWeaveIcon.h` 程序坞入口与图标，`SettingsForm.h` 设置界面控件，`VirtualDisplay.h` 虚拟显示器接口。
+
+**其他目录**：`Sources/Display` 是可选的虚拟主屏（见[无外接显示器的 Mac](headless-display.md)）；`Sources/Dock` 是客户端内嵌的程序坞入口，由 [`Tools/build-dock.sh`](../Tools/build-dock.sh) 打包成 24 个槽位；`Tests` 中每个文件是独立的测试程序，部分测试用宏替换系统调用后直接包含被测的 .m 文件；`Tools` 另有图标生成器 `Icon.m` 和实验工具 `PreviewDelta.m`。
+
 ## 管理多台 Mac
 
 [设备列表](../Sources/Client/Devices.m) 按 UUID 保存设备和独立偏好。首次没有 `Devices.plist` 时才导入旧连接，原自动解锁登记保留在原偏好域。已保存的空列表不会再次导入。读取失败、版本未知或写入前发现外部更改时停止覆盖。登录目标改变后需要重新启用启动连接和主动断开锁定。
@@ -46,17 +82,15 @@ flowchart LR
 
 系统简体拼音的横排候选条是独立的浮动窗口，普通文稿的视频流可能不包含它。[发送端](../Sources/Host/Candidates.m) 只在焦点窗口收到拼音按键后开始查找。它按前台进程、窗口层级、尺寸和相对位置筛选面板，用 ScreenCaptureKit 单独获取该窗口。没有匹配项时不会改抓桌面。面板位置或画面变化后，通过已有 SSH 会话发送 `candidates` 消息，包含文稿和面板标识、版本、相对位置及 PNG 图像。面板消失时发送面板编号 0。
 
-[客户端](../Sources/Client/Candidates.m) 用不抢焦点的子面板显示候选，把远端左上角坐标换算为本机窗口坐标。单击时将面板编号、版本和归一化坐标随 `candidateClick` 发回。发送端再次核对文稿焦点、面板位置与鼠标落点最上层窗口，拒绝过期或被遮挡的操作。失焦、释放输入或断连会清理面板。输入法布局随系统版本而异，当前适配的是由编辑应用托管的紧凑横排面板。
+[客户端](../Sources/Client/CandidateStrip.m) 用不抢焦点的子面板显示候选，把远端左上角坐标换算为本机窗口坐标。单击时将面板编号、版本和归一化坐标随 `candidateClick` 发回。发送端再次核对文稿焦点、面板位置与鼠标落点最上层窗口，拒绝过期或被遮挡的操作。失焦、释放输入或断连会清理面板。输入法布局随系统版本而异，当前适配的是由编辑应用托管的紧凑横排面板。
 
-## 画面与全屏
-
-### 设置和会话状态
+## 设置和会话状态
 
 客户端设置与应用菜单共用同一组动作。普通偏好只写入本机，自动解锁继续使用独立的钥匙串流程。剪贴板和文件开关只在当前会话有效。Host 在握手通过后创建菜单栏状态项，锁屏或窗口模式变化时更新。Host 主动断开先停止输入和采集，再发送 `hostStopped`。收到通知的客户端取消重试。异常掉线仍沿用原有重试规则。默认断开不会触发系统锁屏。开启主动断开锁定后，客户端仅在用户手动断开已解锁且支持该能力的会话时发送 `lockAndDisconnect`。Host 先停止共享，再尝试通过动态加载的系统锁屏接口请求锁定。客户端以远端会话锁定标志为准，超时或中断时提示未确认。
 
 客户端随 `hello` 发送 `profile`，并在 Host 声明 `videoSettings` 后使用 `videoProfile` 更新。实时视频的长边上限可为 0（沿用原始尺寸）、3840、2560 或 1920。非零上限在对应的 16∶9 或 9∶16 边界内等比缩小，帧率为 30 或 60。均衡、清晰、省带宽分别使用基础目标码率的 1、1.5、0.5 倍。非法初值回落到默认参数，非法更新保持原值。编码尺寸、帧率或码率改变时重建视频流。锁屏和预览不使用这组参数。
 
-在已登录的图形会话中运行 `MW_TEST_APPKIT=1 bash Tools/test.sh` 可额外检查两端原生设置的浅色与深色布局、依赖项、取消和输入校验。测试使用模拟配置。
+## 画面与全屏
 
 ### 独立窗口同步
 
@@ -104,7 +138,7 @@ Host 在每条会话的 `list` 中发送 `secureInput` 布尔值，旧版未发�
 
 新入口通过 SSH 请求一次 `dockIcon`。Host 校验当前目录中的窗口、进程和可共享范围，[从应用图标生成](../Sources/Host/DockIcon.h) 192 × 192 的 sRGB 预乘 RGBA 像素。客户端按一次性标识校验回复，将固定长度的像素通过匿名管道交给[对应入口](../Sources/Dock/main.m)。入口在成为常规应用后绘制图标，注册完成后再次刷新。旧 Host 或缺图时保留彩色首字。两种图标的右下角都绘制 [MacWeave 双窗口角标](../Sources/Common/MacWeaveIcon.h)，与主图标共用绘制代码，小尺寸下加粗窗框并省略箭头。
 
-客户端用系统可见性提示一个可能需要刷新的窗口，不监听触控板，也不提前激活远程窗口。[预览调度](../Sources/Common/PreviewPolicy.h) 在约 120 ms 的轮询中为其留出时隙，普通窗口的目标最短间隔为 240 ms，全屏为 480 ms。提示在 850 ms 后失效。主流丢帧或传输拥塞会降低优先级。全屏和上一个焦点窗口可保留最高 5K 的内存预览。实际更新速度取决于系统何时报告可见、采集请求及编码开销。
+客户端用系统可见性提示一个可能需要刷新的窗口，不监听触控板，也不提前激活远程窗口。[预览调度](../Sources/Host/PreviewPolicy.h) 在约 120 ms 的轮询中为其留出时隙，普通窗口的目标最短间隔为 240 ms，全屏为 480 ms。提示在 850 ms 后失效。主流丢帧或传输拥塞会降低优先级。全屏和上一个焦点窗口可保留最高 5K 的内存预览。实际更新速度取决于系统何时报告可见、采集请求及编码开销。
 
 按 [PreviewDelta](../Tools/PreviewDelta.m) 开头的命令可比较合成画面的整帧与 256 像素分块 JPEG。局部编辑能减少传输量，但滚动和动态画面可能让几乎所有块失效。实验工具不参与运行时传输。
 
@@ -133,7 +167,7 @@ Host 连接时读取共享偏好。通过已有 SSH 控制消息传送，锁屏�
 
 ## 如何复测
 
-运行 `bash Tools/test.sh` 和 `bash Tools/build.sh`。需要验证钥匙串读写时，另运行 `build/AutoUnlockTests --temporary-keychain`，它会创建并清理独立的测试钥匙串。自动检查不登录其他设备、不授予系统权限、不录制桌面。下列行为需要两台设备实测。并发切换还需要第二台远端。
+自动检查的命令见[开发与测试](../README.md#开发与测试)。下列行为需要两台设备实测，并发切换还需要第二台远端。
 
 | 步骤 | 应观察到 |
 | --- | --- |

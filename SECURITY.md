@@ -1,5 +1,7 @@
 # 安全与隐私 · Security and privacy
 
+简体中文 · [English](#english)
+
 ## 连接前
 
 只在自己管理或获准操作的 Mac 之间使用。发送端的录屏和辅助功能权限覆盖登录会话，客户端可以看到符合条件的窗口并操作其中的应用。**能以该用户身份登录 SSH 的人，可能也能启动已获授权的发送端。** MacWeave 没有第二套配对机制，也没有逐个应用的共享白名单。
@@ -48,29 +50,19 @@ Host 中的排除列表按完整 Bundle ID 匹配，忽略大小写。非空时�
 
 设备列表保存本地标识、显示名称、账户短名称、两端 IPv4、收藏顺序和默认设备。原有单设备文件保留以便回退。客户端经 SSH 发送本机主机名供 Host 在菜单栏显示。共享开关、排除列表和程序坞偏好分别保留在各自 Mac 的用户设置中。应用没有保存会话画面、菜单或按键的功能，不新增网络监听端口，也不安装登录项。系统级日志、崩溃报告和其他应用的行为不由 MacWeave 控制。
 
-## Sharing the desktop
+## 报告问题
 
-Sharing the primary display is opt-in. When enabled, the connected viewer can see and operate the current desktop, Dock, menu bar, notifications and content omitted by individual window filters. A background desktop still receives periodic previews. Close the desktop viewer to stop that stream. Disable the option on the host and disconnect to end sharing across sessions. An account preference cannot restrict someone who already has shell access as that user.
+公开提交问题时，请使用合成的测试窗口并去掉个人信息。不要附上凭据、主机地址、真实窗口标题、含隐私数据的截图，或会暴露其他用户的操作步骤。安全问题请优先使用 GitHub 的私密报告功能。如不可用，请先请求私下联系的方式，不要公开敏感细节。
 
-In an unlocked session, secure input pauses remote keys and input source changes. The host permits unmodified pointer events only after checking the ordinary window, process and hit element. It rejects text fields, protected controls, menus, overlays and ambiguous targets. Custom controls depend on the accessibility information provided by their app. This does not mask video or turn off system protection. Lock screen login has separate checks.
+## English
 
-Window sync is a viewer preference. Updated peers stop sending individual window images and menus when it is off. Desktop input still checks the focused window and process IDs. The shared desktop can still show apps, notifications and dialogs. Limit access through the host sharing controls.
-
-## Before connecting
-
-Dock entries use temporary copies of signed local helpers named after the remote application and device. Document titles are excluded from these filenames. The viewer handles remote icon pixels in memory. The copies are removed on exit, though system history can retain names and a forced shutdown can leave temporary files.
-
-The optional [display login script](docs/headless-display.md#english) installs a per-user LaunchAgent only when explicitly enabled. It starts the virtual display owner without starting a remote session.
+### Before connecting
 
 Use MacWeave only on machines you own or have permission to control. Screen Recording and Accessibility are powerful, session-wide grants. **A user with SSH access to the authorized account may be able to start the host.** There is no second pairing step. Limit SSH access, verify host keys and close sensitive windows before connecting.
 
-Host exclusions match bundle IDs exactly, ignoring case. Reconnect to apply changes. Custom exclusions suspend the whole desktop. Separate helpers and content visible in other applications can still expose data. App names may appear in the Dock and system history. The host separately opts in to application audio, clipboard and file transfer. The included viewer requires manual actions, but any trusted SSH client can request enabled capabilities. Audio may include every window of the selected app. Clipboard transfers replace the destination text. Files are sent to `~/MacWeave/Inbox` or retrieved from the single visible file in `~/MacWeave/Outbox`. Saved files persist after disconnect.
-
-The session includes pixels, window titles, geometry, menus, focus, pointer and keyboard events. Preview-only windows can still expose content. During Simplified Pinyin input, the host also sends images of the candidate strip. Another small panel from the same app with matching geometry and window level could appear there. The app does not record session contents, install a login item or start an additional network listener. Binding a source address does not enforce a physical network route. To revoke access, review both macOS permissions and authorized SSH keys.
-
 Nearby search browses local Bonjour SSH services on demand. A service name or a viewer-reported host name is only a label. Verify SSH host keys independently. The device list stores display names, account names, IPs, local identifiers, order, favorites and the default device. Background sessions still receive previews. Disconnect to stop sharing.
 
-## When the host locks
+### When the host locks
 
 The selected device can show a read-only preview of the filtered system login process while the device list is in front. This uses the same host permissions as the lock viewer and may wake the display and reveal account details. The host issues no keyboard tickets for this view. Leaving the list or changing devices clears the preview. Viewing it never starts automatic unlock.
 
@@ -86,6 +78,24 @@ Remove the item from the viewer menu before uninstalling or clearing preferences
 
 Trust both Macs and the SSH account before enabling this option. Physical keys and modifiers travel over SSH and both endpoints handle sensitive input. The viewer's keyboard button prevents accidental input in that viewer only. A different client could request the same capability. Check the real system prompt and stop if feedback is missing. Focus loss, stale frames and submission disarm the keyboard. Close the window to wait, or disconnect to end the session. Disable the option on the host and reconnect to revoke it.
 
-## Reporting issues
+### Sharing the desktop
+
+Sharing the primary display is opt-in. When enabled, the connected viewer can see and operate the current desktop, Dock, menu bar, notifications and content omitted by individual window filters. A background desktop still receives periodic previews. Close the desktop viewer to stop that stream. Disable the option on the host and disconnect to end sharing across sessions. An account preference cannot restrict someone who already has shell access as that user.
+
+In an unlocked session, secure input pauses remote keys and input source changes. The host permits unmodified pointer events only after checking the ordinary window, process and hit element. It rejects text fields, protected controls, menus, overlays and ambiguous targets. Custom controls depend on the accessibility information provided by their app. This does not mask video or turn off system protection. Lock screen login has separate checks.
+
+Window sync is a viewer preference. Updated peers stop sending individual window images and menus when it is off. Desktop input still checks the focused window and process IDs. The shared desktop can still show apps, notifications and dialogs. Limit access through the host sharing controls.
+
+### Data handling
+
+Host exclusions match bundle IDs exactly, ignoring case. Reconnect to apply changes. Custom exclusions suspend the whole desktop. Separate helpers and content visible in other applications can still expose data. App names may appear in the Dock and system history. The host separately opts in to application audio, clipboard and file transfer. The included viewer requires manual actions, but any trusted SSH client can request enabled capabilities. Audio may include every window of the selected app. Clipboard transfers replace the destination text. Files are sent to `~/MacWeave/Inbox` or retrieved from the single visible file in `~/MacWeave/Outbox`. Saved files persist after disconnect.
+
+The session includes pixels, window titles, geometry, menus, focus, pointer and keyboard events. Preview-only windows can still expose content. During Simplified Pinyin input, the host also sends images of the candidate strip. Another small panel from the same app with matching geometry and window level could appear there. The app does not record session contents, install a login item or start an additional network listener. Binding a source address does not enforce a physical network route. To revoke access, review both macOS permissions and authorized SSH keys.
+
+Dock entries use temporary copies of signed local helpers named after the remote application and device. Document titles are excluded from these filenames. The viewer handles remote icon pixels in memory. The copies are removed on exit, though system history can retain names and a forced shutdown can leave temporary files.
+
+The optional [display login script](docs/headless-display.md#english) installs a per-user LaunchAgent only when explicitly enabled. It starts the virtual display owner without starting a remote session.
+
+### Reporting issues
 
 For public issues, use synthetic windows and remove personal details. Do not include credentials, host addresses, real window titles, screenshots of private data or instructions that would expose other users. For security issues, use GitHub's private reporting option if available. Otherwise request a private contact channel without publishing sensitive details.
