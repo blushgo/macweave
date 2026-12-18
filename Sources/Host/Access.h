@@ -139,7 +139,7 @@ NSDictionary *lights(id w);
 NSString *operate(NSDictionary *d, id w);
 void releaseHeldKeys(void);
 void releaseInput(void);
-void releaseHeldKeys(void);
+void cancelPointer(void);
 void desktopPointer(NSDictionary *event, CGRect bounds);
 void shutdownDisplays(void);
 int extraDisplays(void);

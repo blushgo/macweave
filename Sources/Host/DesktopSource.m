@@ -82,11 +82,15 @@
         [lane followDesktop:_filter size:_size];
 }
 - (void)input:(NSDictionary *)command focused:(NSNumber *)focus row:(NSDictionary *)row window:(id)window {
-    if (!_filter || !MWDesktopRoute(_mode, _token, _display, command) || _display != CGMainDisplayID() ||
-        !CGRectEqualToRect(_bounds, CGDisplayBounds(_display)) || !CGDisplayIsActive(_display) || isLocked() ||
-        !AXIsProcessTrusted() || !CGPreflightScreenCaptureAccess() || IsSecureEventInputEnabled() ||
-        MWProtectedApplication([NSRunningApplication runningApplicationWithProcessIdentifier:active()].bundleIdentifier))
+    if (!_filter || !MWDesktopRoute(_mode, _token, _display, command))
         return;
+    if (_display != CGMainDisplayID() ||
+        !CGRectEqualToRect(_bounds, CGDisplayBounds(_display)) || !CGDisplayIsActive(_display) || isLocked() ||
+        !AXIsProcessTrusted() || !CGPreflightScreenCaptureAccess() ||
+        MWProtectedApplication([NSRunningApplication runningApplicationWithProcessIdentifier:active()].bundleIdentifier)) {
+        cancelPointer();
+        return;
+    }
     NSDictionary *event = command[@"event"];
     if (![event isKindOfClass:NSDictionary.class])
         return;
@@ -94,7 +98,7 @@
     if ([op isEqual:@"key"] || [op isEqual:@"lang"]) {
         // A display does not identify a keyboard target. Require the exact
         // current catalog window on this display and let operate recheck AX.
-        if (!window || ![event[@"id"] isEqual:focus] || ![event[@"pid"] isEqual:row[@"pid"]] ||
+        if (IsSecureEventInputEnabled() || !window || ![event[@"id"] isEqual:focus] || ![event[@"pid"] isEqual:row[@"pid"]] ||
             ![row[@"display"] isEqual:@(_display)] || ![row[@"ax"] boolValue])
             return;
         operate(event, window);

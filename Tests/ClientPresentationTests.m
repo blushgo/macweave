@@ -465,6 +465,25 @@ static void backgroundDesktop(void) {
     [controller receive:catalog];
     [controller position];
     assert(first == [controller->desktopView desktopWindow] && !first.keyWindow && stub.selection == request);
+    NSMutableDictionary *paused = catalog.mutableCopy;
+    paused[@"secureInput"] = @YES;
+    [controller receive:paused];
+    assert(controller.keyboardPaused && !controller->desktopFocus);
+    NSView *notice = [first valueForKey:@"inputNotice"];
+    assert(notice && notice.superview == first.contentView && ![notice hitTest:NSMakePoint(4, 4)]);
+    assert(first.firstResponder == first.contentView);
+    NSSize original = first.contentView.bounds.size;
+    for (NSValue *size in @[[NSValue valueWithSize:NSMakeSize(320, 180)], [NSValue valueWithSize:original]]) {
+        [first setContentSize:size.sizeValue];
+        [first.contentView layoutSubtreeIfNeeded];
+        assert(NSContainsRect(first.contentView.bounds, notice.frame) && NSHeight(notice.frame) >= 24);
+        NSTextField *text = notice.subviews.lastObject;
+        assert([text.stringValue containsString:@"键盘已暂停"] && NSWidth(text.frame) >= text.intrinsicContentSize.width - 1);
+    }
+    [controller receive:paused];
+    assert([first valueForKey:@"inputNotice"] == notice);
+    [controller receive:catalog];
+    assert(!controller.keyboardPaused && !notice.superview && !first.contentView.accessibilityLabel.length);
     // A second display can have an identical display id, window id and token.
     TestController *other = [TestController new];
     other->connected = YES;
@@ -531,6 +550,15 @@ static void multiSession(void) {
     assert(authorized((Twin *)one) && !authorized((Twin *)two));
     assert(![first command:(Twin *)two op:@"move" data:nil]);
     assert(command((Twin *)one, @"move", nil) && [a.messages.lastObject[@"op"] isEqual:@"move"]);
+    first->secureInput = YES;
+    NSUInteger count = a.messages.count;
+    assert(![first command:(Twin *)one op:@"key" data:@{@"down":@YES}]);
+    assert(![first command:(Twin *)one op:@"lang" data:@{@"lang":@"A"}]);
+    assert(![first command:(Twin *)one op:@"menu" data:nil]);
+    assert([first command:(Twin *)one op:@"down" data:nil]);
+    assert(a.messages.count == count + 1 && [a.messages.lastObject[@"op"] isEqual:@"down"]);
+    assert(!second.keyboardPaused);
+    first->secureInput = NO;
     first->armed = (Twin *)one;
     // The real transfer toggle additionally requires an unlocked console.
     // Keep this isolation test deterministic on a headless CI runner.

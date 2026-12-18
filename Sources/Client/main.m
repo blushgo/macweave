@@ -1,4 +1,5 @@
 #import "Windows.h"
+#import "Pointer.h"
 #import "Candidates.h"
 #import "Language.h"
 #import "ConnectionPanel.h"
@@ -47,7 +48,7 @@ void updateMenus(void) { dirty = YES; }
     NSNumber *front, *lastFront;
     NSArray *remoteMenus;
     NSDictionary *video, *desktopFocus;
-    BOOL syncWindows, hostSupportsSync;
+    BOOL syncWindows, hostSupportsSync, secureInput;
     Link *linkSession;
     double live, lastBeat, lastFrame, nextTry, sampleTime, lastRequest;
     int delivered, tries, extra, latestSeq;
@@ -349,6 +350,9 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
     applied = nil;
     armed = nil;
 }
+- (BOOL)keyboardPaused {
+    return secureInput;
+}
 - (BOOL)authorized:(Twin *)w {
     if (lockDeadline || sentBackground || visibilityTicket || !w || w.session != self ||
         !self.isSelected || !NSApp.active || !w.keyWindow || !w.ready || w.changing || w.miniaturized ||
@@ -373,7 +377,7 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
     [linkSession post:m];
 }
 - (void)syncLanguage:(Twin *)w {
-    if ([self preference:MWKeepLanguage] || ![self authorized:w] || w != armed)
+    if (secureInput || [self preference:MWKeepLanguage] || ![self authorized:w] || w != armed)
         return;
     NSString *s = language();
     if (![s isEqual:@"-"] && ![applied isEqual:s]) {
@@ -382,7 +386,7 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
     }
 }
 - (BOOL)command:(Twin *)w op:(NSString *)op data:(NSDictionary *)data {
-    if (![self authorized:w])
+    if ((secureInput && !MWPointerOperation(op)) || ![self authorized:w])
         return NO;
     if (![op isEqual:@"move"]) {
         armed = w;
@@ -399,7 +403,7 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
         [desktopView updateDesktopMode];
         return;
     }
-    if (!syncWindows || !w.row || !connected || applying || !NSApp.active || w.changing || now() - live > 2 ||
+    if (secureInput || !syncWindows || !w.row || !connected || applying || !NSApp.active || w.changing || now() - live > 2 ||
         (![w.row[@"ax"] boolValue] && ![w.row[@"otherSpace"] boolValue]))
         return;
     Twin *modal = twins[front];
@@ -476,7 +480,7 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
     updateMenus();
 }
 - (void)resetWindows {
-    canListen = hostSupportsSync = NO;
+    secureInput = canListen = hostSupportsSync = NO;
     laneEpoch = retiredVideo = retiredPreview = 0;
     [self discardMirrors];
     [desktopView resetDesktop];
@@ -593,7 +597,9 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
                     : @"双击设备返回桌面。关闭桌面会保留连接。";
             break;
     }
-    if (connected && note.length)
+    if (connected && secureInput)
+        hint = @"远端正在使用安全输入，键盘和输入法同步已暂停。鼠标仅可操作通过校验的普通窗口。";
+    else if (connected && note.length)
         hint = note;
     else if (connected && !syncWindows && !hostSupportsSync)
         hint = @"当前只显示桌面。旧版 Host 仍可能传输独立窗口，请更新远端应用。";
@@ -908,6 +914,16 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
 }
 - (void)listing:(NSDictionary *)msg {
     live = now();
+    BOOL pausedKeys = [msg[@"secureInput"] isEqual:@YES];
+    if (secureInput != pausedKeys) {
+        secureInput = pausedKeys;
+        applied = nil;
+        remoteMenus = nil;
+        if (self.isSelected)
+            hideCandidates();
+        [desktopView.desktopWindow updateInputNotice];
+        updateMenus();
+    }
     BOOL hadDesktop = [desktopView desktopWindow] != nil;
     [desktopView desktopList:msg[@"desktop"] session:linkSession user:self.displayName];
     if (self.isSelected && hadDesktop && ![desktopView desktopTitle] && !syncWindows && !status.visible && !preferences.visible)
@@ -936,7 +952,7 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
                 pid = row[@"pid"];
                 break;
             }
-    desktopFocus = front && pid.intValue > 1 ? @{@"id":front, @"pid":pid} : nil;
+    desktopFocus = !secureInput && front && pid.intValue > 1 ? @{@"id":front, @"pid":pid} : nil;
     video = msg[@"video"];
     extra = [msg[@"extra"] intValue];
     if (!syncWindows || [msg[@"syncWindows"] isEqual:@NO]) {
@@ -1444,7 +1460,7 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
         [self fail:@"远端窗口采集失败" retry:YES];
         return;
     }
-    if (self.isSelected && syncWindows && [event isEqual:@"candidates"] && connected && [m[@"id"] isEqual:front] && armed == twins[front])
+    if (!secureInput && self.isSelected && syncWindows && [event isEqual:@"candidates"] && connected && [m[@"id"] isEqual:front] && armed == twins[front])
         showCandidates(armed, m);
     if (syncWindows && [event isEqual:@"dockIcon"] && ![self preference:MWHideRemoteApps] && !isLocked()) {
         [dock receiveIcon:m];
@@ -1452,13 +1468,13 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
     }
     if ([event isEqual:@"list"])
         [self listing:m];
-    if ([event isEqual:@"menus"] && [front isEqual:m[@"id"]] && [twins[front].row[@"pid"] isEqual:m[@"pid"]]) {
+    if (!secureInput && [event isEqual:@"menus"] && [front isEqual:m[@"id"]] && [twins[front].row[@"pid"] isEqual:m[@"pid"]]) {
         remoteMenus = m[@"items"];
         updateMenus();
     }
     if ([event isEqual:@"fallback"])
         note = @"视频编码暂不可用，正在更新预览。";
-    if ([event isEqual:@"ack"] && ![m[@"result"] isEqual:@"ok"] && ![m[@"result"] isEqual:@"performed"] &&
+    if (!secureInput && [event isEqual:@"ack"] && ![m[@"result"] isEqual:@"ok"] && ![m[@"result"] isEqual:@"performed"] &&
         ![m[@"op"] isEqual:@"up"])
         note = @"上次操作未通过，请重新选中目标窗口。";
 }

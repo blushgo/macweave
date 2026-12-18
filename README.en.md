@@ -87,6 +87,7 @@ MacWeave uses its existing SSH connection without Apple Screen Sharing. macOS ma
 
 - Click a window to focus it. Input waits for matching focus on the host. Move by dragging an empty part of the title bar and resize from the bottom-right corner.
 - Use the remote app menus or its red, yellow and green controls. **远程窗口** lists remote windows and restores minimized ones. **Control-Command-F** requests full screen. Switch local Spaces as usual.
+- During secure input, the viewer displays **远端安全输入 · 键盘已暂停**. You can click a verified ordinary window outside text fields to switch apps. Password fields, system dialogs and unverifiable targets stay blocked. Keyboard and input source synchronization resume according to your preferences when secure input ends.
 - Enable ABC and Simplified Pinyin on both Macs. Update both apps to see the host's compact horizontal Pinyin candidate strip next to the editing window. Use a number key to select a word, or click a candidate and press Space to confirm. Escape cancels composition. Expanded panels and third-party input methods may be unavailable.
 - **Command-comma** opens settings. Choose **主窗口** for connection status. **断开连接** disconnects. **Command-Q** quits the client and leaves the host apps running.
 
