@@ -24,6 +24,9 @@ xcrun clang "${flags[@]}" "${libs[@]}" -framework Carbon -framework ApplicationS
   Tests/LockedChannelTests.m Sources/Host/TransferServer.m -o build/LockedChannelTests
 for scenario in default private legacy still locked live desktop stop; do build/LockedChannelTests "$scenario"; done
 echo "OK: lock screen opt-in, desktop-only transport, permission loss and queue retirement."
+xcrun clang "${flags[@]}" "${libs[@]}" -framework Carbon -framework ApplicationServices \
+  -framework ScreenCaptureKit Tests/LoginDisplayTests.m -o build/LoginDisplayTests
+build/LoginDisplayTests
 client=()
 for file in Sources/Client/*.m; do
   [[ "$file" == Sources/Client/main.m ]] || client+=("$file")
