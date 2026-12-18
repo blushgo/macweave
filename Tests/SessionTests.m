@@ -1,7 +1,32 @@
 #import "Session.h"
+#import "Login.h"
 #include <assert.h>
 
 int main(void) {
+    @autoreleasepool {
+        for (NSString *op in @[@"loginFrame", @"loginPress", @"loginEnd"]) {
+            assert(MWCanPost(YES, op) && !MWCanPost(NO, op));
+        }
+        for (NSString *op in @[@"transfer", @"down", @"key", @"lang", @"menu", @"appAudio", @"hello"]) {
+            assert(MWCanPost(NO, op) && !MWCanPost(YES, op));
+        }
+        assert(MWCanPost(NO, @"ping") && MWCanPost(YES, @"ping"));
+        assert(MWLoginKey(@0, @0) && MWLoginKey(@51, @0) && MWLoginKey(@36, @0));
+        assert(MWLoginKey(@42, @(kCGEventFlagMaskShift)));
+        assert(!MWLoginKey(@3, @(kCGEventFlagMaskCommand)) && !MWLoginKey(@3, @(kCGEventFlagMaskControl)));
+        assert(!MWLoginKey(@53, @0) && !MWLoginKey(@48, @0) && !MWLoginKey(@122, @0));
+        assert(!MWLoginKey(@(-1), @0) && !MWLoginKey(@0.5, @0) && !MWLoginKey(@NO, @0));
+        assert(!MWLoginKey(@1, nil) && !MWLoginKey(@"7", @0) && !MWLoginKey(@2, @0x100000000ULL));
+        NSString *a = NSUUID.UUID.UUIDString, *b = NSUUID.UUID.UUIDString;
+        assert(!MWLoginUUID(@1) && !MWLoginUUID(@"invalid"));
+        assert(MWLoginTicket(a, a, 4, b, 3, 4.1) && MWLoginTicket(b, a, 4, b, 3, 4.1));
+        assert(!MWLoginTicket(a, a, 4, b, 3, 3.1) && !MWLoginTicket(b, a, 4, b, 3, 4.5));
+        assert(!MWLoginTicket(a, a, 4, b, 3, 5.5) && !MWLoginTicket(a, b, 4, nil, 0, 4.2));
+        assert(MWLoginTarget(12, 12, 1, 1, YES, YES));
+        assert(!MWLoginTarget(12, 13, 1, 1, YES, YES) && !MWLoginTarget(0, 0, 1, 1, YES, YES));
+        assert(!MWLoginTarget(12, 12, 1, 2, YES, YES) && !MWLoginTarget(12, 12, 1, 1, NO, YES));
+        assert(!MWLoginTarget(12, 12, 1, 1, YES, NO));
+    }
     // Neither a busy host nor missing permissions may yield a waiting session.
     for (int locked = 0; locked < 2; ++locked) {
         for (int canWait = 0; canWait < 2; ++canWait) {

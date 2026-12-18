@@ -6,6 +6,7 @@
 #import "Dock.h"
 #import "TransferUI.h"
 #import "AudioPlayer.h"
+#import "LoginWindow.h"
 
 static NSMutableDictionary<NSNumber *, Twin *> *twins;
 static NSNumber *front, *lastFront;
@@ -16,6 +17,8 @@ static double live, lastBeat, lastFrame, nextTry, sampleTime, lastRequest;
 static int delivered, tries, menuDepth, extra, latestSeq;
 static BOOL waiting, connected, started, paused, dirty, shuttingDown, applying;
 static BOOL remoteLocked;
+static BOOL canViewLogin;
+static MWLoginWindow *loginWindow;
 static NSString *state, *applied, *delivery, *note;
 static __weak Twin *armed;
 static MWConnectionPanel *status;
@@ -216,7 +219,8 @@ static void displayStatus(void) {
         note ?: (connected ? @"在「远程窗口」菜单可切换和还原远程窗口。" : @"请保持本机解锁，远程 Mac 已登录。");
     if (remoteLocked) {
         summary = @"SSH 已连接  ·  正在等待解锁";
-        detail = @"此处不显示系统密码框。请解锁远程 Mac。\n解锁后会自动恢复窗口和键鼠控制。";
+        detail = canViewLogin ? @"点击「查看锁屏」打开远程 Mac 的系统登录界面。\n解锁后会自动恢复窗口和键鼠控制。"
+                              : @"远端未启用锁屏交互。请在远程 Mac 上解锁。\n解锁后会自动恢复窗口和键鼠控制。";
         hint = @"点击「断开连接」可停止等待。";
     }
     if (!endpoint) {
@@ -231,6 +235,8 @@ static void displayStatus(void) {
                 waiting:waiting
                retrying:nextTry > 0
              needsSetup:!endpoint];
+    if (remoteLocked && canViewLogin)
+        [status offerLogin];
 }
 void showStatus(void) {
     displayStatus();
@@ -339,8 +345,9 @@ static void stopViewing(void) {
     live = 0;
     lastFrame = 0;
 }
-static void awaitUnlock(void) {
+static void awaitUnlock(NSDictionary *packet) {
     remoteLocked = YES;
+    canViewLogin = [packet[@"loginView"] isEqual:@YES];
     waiting = YES;
     tries = 0;
     state = @"远程 Mac 已锁屏";
@@ -353,6 +360,9 @@ static void awaitUnlock(void) {
         [status orderFront:nil];
 }
 static void disconnect(void) {
+    [loginWindow close];
+    loginWindow = nil;
+    canViewLogin = NO;
     waiting = NO;
     remoteLocked = NO;
     nextTry = 0;
@@ -563,6 +573,13 @@ static void position(void) {
     tries = 0;
     start();
 }
+- (void)viewLogin:(id)sender {
+    if (!remoteLocked || !canViewLogin || !linkSession || isLocked())
+        return;
+    if (!loginWindow)
+        loginWindow = [[MWLoginWindow alloc] initWithLink:linkSession];
+    [loginWindow makeKeyAndOrderFront:nil];
+}
 - (void)connect:(id)sender {
     if (!endpoint) {
         [self settings:sender];
@@ -692,6 +709,7 @@ static void position(void) {
             fail(@"连接远程 Mac 超时", YES);
             return;
         }
+        [loginWindow tick];
         if (connected || remoteLocked) {
             static double ping;
             if (now() - ping > 1.3) {
@@ -759,6 +777,7 @@ static void position(void) {
 - (void)receive:(NSDictionary *)m {
     NSString *event = m[@"event"];
     if (remoteLocked) {
+        [loginWindow receiveLogin:m];
         if ([event isEqual:@"pong"])
             lastBeat = now();
         if ([event isEqual:@"unlocked"]) {
@@ -788,7 +807,7 @@ static void position(void) {
         }
         if ([m[@"locked"] boolValue]) {
             if ([m[@"holding"] isEqual:@YES])
-                awaitUnlock();
+                awaitUnlock(m);
             else
                 fail(@"请先解锁远程 Mac 或更新 MacWeave Host", NO);
             return;
@@ -808,7 +827,7 @@ static void position(void) {
     if (!connected)
         return;
     if ([event isEqual:@"locked"]) {
-        awaitUnlock();
+        awaitUnlock(m);
         return;
     }
     if ([event isEqual:@"audioStopped"] && [audioToken isEqual:m[@"token"]]) {

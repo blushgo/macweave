@@ -13,7 +13,7 @@ flags=(-fobjc-arc -O2 -Wall -Wno-unused-function -Wno-deprecated-declarations
        "-mmacosx-version-min=$minimum_os" -ISources/Common)
 libs=(-framework Foundation -framework AppKit -framework ApplicationServices -framework Carbon
       -framework QuartzCore -framework CoreMedia -framework CoreVideo -framework VideoToolbox
-      -framework ScreenCaptureKit -framework AVFoundation -framework ImageIO)
+      -framework ScreenCaptureKit -framework AVFoundation -framework ImageIO -framework IOKit)
 
 mkdir -p build/MacWeave.iconset
 xcrun clang "${flags[@]}" Tools/Icon.m -framework AppKit -framework CoreGraphics -o build/Icon

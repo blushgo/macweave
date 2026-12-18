@@ -10,6 +10,12 @@
 - 客户端绑定指定的本机 IPv4 地址。实际网络路径由系统路由决定。填写雷雳网桥地址后，仍应在系统中确认所用接口。
 - 需要停止共享时，从客户端断开。若要撤销后续访问，移除发送端的录屏和辅助功能权限，并检查该 SSH 账户的授权密钥。
 
+## 锁屏交互
+
+默认只等待。远端明确开启锁屏交互和主屏共享、排除列表为空时，已认证的客户端可请求系统登录进程的画面，可能包含账户名称、头像和锁屏提示。开启查看会尝试唤醒显示器。应用不提供本地密码框，不保存或自动填充密码。系统负责认证。
+
+**信任两台设备和 SSH 账户之后再启用。** 物理键码和修饰键会经 SSH 传输，两端软件都能接触这些敏感数据。客户端的「启用键盘」是本机防误触措施，不能限制自行实现协议的客户端。请核对真实登录界面，避免在共享、录屏或不可信环境下输入。切走窗口、画面超时或提交后需重新启用键盘。关闭窗口后恢复等待，彻底停止会话请断开。可在 Host 取消勾选锁屏交互并重连。
+
 ## 主屏共享
 
 「同时共享主屏桌面和 Dock」默认关闭。开启后，有权登录该 SSH 用户的客户端可以看到和操作当前主屏，包括桌面文件、可见的通知、Dock 和菜单栏。独立窗口的筛选与菜单隐藏规则无法遮住整屏中的这些内容。桌面失焦时仍会低频传输预览。要停止整屏共享，请关闭桌面窗口。要对后续连接关闭此功能，请在发送端取消勾选并点「完成」，然后断开当前会话。此偏好由登录用户控制，无法限制已有此账号 shell 权限的人。
@@ -45,6 +51,10 @@ The session includes pixels, window titles, geometry, menus, focus, pointer and 
 ## When the host locks
 
 An authenticated viewer can wait while the host is locked. Sharing pauses on lock and resumes automatically after unlock. Disconnect or quit the viewer to prevent automatic resumption.
+
+Lock screen viewing and keyboard control require a separate host opt-in, desktop sharing and an empty exclusions list. A connected client can request images of the login process, including account information and lock messages. This can wake the display. Authentication remains with macOS. MacWeave does not store or autofill passwords.
+
+Trust both Macs and the SSH account before enabling this option. Physical keys and modifiers travel over SSH and both endpoints handle sensitive input. The viewer's keyboard button prevents accidental input in that viewer only. A different client could request the same capability. Check the real system prompt and stop if feedback is missing. Focus loss, stale frames and submission disarm the keyboard. Close the window to wait, or disconnect to end the session. Disable the option on the host and reconnect to revoke it.
 
 ## Reporting issues
 

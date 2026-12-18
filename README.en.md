@@ -51,7 +51,11 @@ Opening or restoring an app from the remote Dock keeps the full-screen desktop i
 
 ## Work across windows
 
-With both apps updated, you can connect while the signed-in host is locked, provided it is reachable and authorized. If it locks during a session, the client closes the mirrors and waits. Unlock the host to reconnect and refresh the window list automatically. Choose **断开连接** to cancel. Locking the client disconnects it. MacWeave does not show the lock screen or accept a login password.
+With both apps updated, you can connect while the signed-in host is locked, provided it is reachable and authorized. If it locks during a session, the client closes the mirrors and waits. Unlock the host to reconnect and refresh the window list automatically. Choose **断开连接** to cancel. Locking the client disconnects it.
+
+**Lock screen interaction is off by default.** Review [the privacy implications](SECURITY.md#when-the-host-locks). Enable desktop sharing and **允许查看系统锁屏并用键盘解锁** in MacWeave Host, leave exclusions empty, save and reconnect. Choose **查看锁屏** in the client. Verify the remote system prompt, account and keyboard layout before clicking **启用键盘**. Check that a test character appears as a dot and Delete removes it. Stop if there is no feedback. Return submits, Esc stops forwarding, and switching away also disables the keyboard.
+
+MacWeave uses its existing SSH connection without Apple Screen Sharing. macOS may restrict capture or input. The client can keep waiting if either is unavailable. This feature requires an existing logged-in session and does not cover logout, first login after restart or FileVault preboot.
 
 - Click a window to focus it. Input waits for matching focus on the host. Move by dragging an empty part of the title bar and resize from the bottom-right corner.
 - Use the remote app menus or its red, yellow and green controls. **远程窗口** lists remote windows and restores minimized ones. **Control-Command-F** requests full screen. Switch local Spaces as usual.
@@ -64,7 +68,7 @@ The Dock and ⌘Tab can show one entry per eligible remote app, up to 24. Turn t
 
 Configure excluded bundle IDs on the host and reconnect. Any custom exclusion suspends whole-display sharing. Application audio, manual clipboard text (16 KiB) and individual files (1 MiB) require explicit opt-in on both ends. See [privacy and limits](SECURITY.md).
 
-MacWeave uses private macOS interfaces for some window, Space and virtual display operations. Changes to macOS can break them. The desktop reflects the current Space on the primary display. The viewer does not support login or lock screen interaction or protected content.
+MacWeave uses private macOS interfaces for some window, Space and virtual display operations. Changes to macOS can break them. The desktop reflects the current Space on the primary display. The optional lock screen viewer is separate.
 
 To uninstall, disconnect, revoke app permissions, remove both apps and delete the client settings at `~/Library/Application Support/MacWeave/Endpoint.plist`. See [security and privacy](SECURITY.md).
 

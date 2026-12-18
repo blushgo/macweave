@@ -2,7 +2,7 @@
 #import <Foundation/Foundation.h>
 
 // Unlock requires a fresh handshake. A channel that has seen a lock must
-// never process input again, including commands still queued in the pipe.
+// never process desktop input again, including commands still queued in the pipe.
 typedef NS_ENUM(int, MWSessionPhase) {
     MWAwaitHello,
     MWStreaming,

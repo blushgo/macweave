@@ -16,6 +16,10 @@ xcrun clang "${flags[@]}" "${libs[@]}" -framework AVFoundation Tests/SharingTest
 build/SharingTests
 xcrun clang "${flags[@]}" "${libs[@]}" Tests/SessionTests.m -o build/SessionTests
 build/SessionTests
+xcrun clang "${flags[@]}" "${libs[@]}" -framework Carbon -framework ApplicationServices \
+  Tests/LockedChannelTests.m Sources/Host/TransferServer.m -o build/LockedChannelTests
+for scenario in default private legacy locked live; do build/LockedChannelTests "$scenario"; done
+echo "OK: lock screen opt-in, channel isolation, permission loss and queue retirement."
 xcrun clang "${flags[@]}" "${libs[@]}" Tests/WireTests.m -o build/WireTests
 build/WireTests
 xcrun clang "${flags[@]}" "${libs[@]}" Tests/CompositionTests.m -o build/CompositionTests
