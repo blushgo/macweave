@@ -504,11 +504,6 @@ void installKeys(void) {
                                               if (e.keyCode == 2 && desktopTitle() && mods == (NSEventModifierFlagCommand |
                                                                            NSEventModifierFlagShift))
                                                   return e;
-                                              if (w.desktop && e.keyCode == 13 && mods == NSEventModifierFlagCommand) {
-                                                  if (down && !e.isARepeat)
-                                                      [w performClose:nil];
-                                                  return nil;
-                                              }
                                               if (e.keyCode == 3 && mods == (NSEventModifierFlagCommand |
                                                                              NSEventModifierFlagControl)) {
                                                   if (down && !e.isARepeat)

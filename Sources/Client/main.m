@@ -448,7 +448,7 @@ static void menus(void) {
         item.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
         item.state = w.desktop ? NSControlStateValueOn : NSControlStateValueOff;
         if (w.desktop)
-            add(list, @"关闭桌面窗口", @selector(closeDesktop:), @"w");
+            add(list, @"关闭桌面窗口", @selector(closeDesktop:), MWPreference(MWKeepShortcuts) ? @"w" : @"");
     }
     BOOL fullScreen = w.desktop ? !!(w.styleMask & NSWindowStyleMaskFullScreen) : [w.row[@"full"] boolValue];
     NSMenuItem *full = add(list, fullScreen ? @"退出全屏" : @"进入全屏", @selector(full:), @"f");
