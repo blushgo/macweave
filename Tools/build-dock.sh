@@ -19,7 +19,7 @@ for ((i=1; i<=slots; i++)); do
 <key>CFBundleIdentifier</key><string>io.github.blushgo.macweave.dock.$i</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>MacWeaveDock</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
