@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 case "${1:-all}" in
-  host|client|all) ;;
-  *) echo "Usage: bash Tools/build.sh [host|client|all]" >&2; exit 2 ;;
+  host|client|display|all) ;;
+  *) echo "Usage: bash Tools/build.sh [host|client|display|all]" >&2; exit 2 ;;
 esac
 
 version=0.1.0
@@ -48,15 +48,23 @@ bundle() {
 </dict></plist>
 PLIST
   plutil -lint "$contents/Info.plist"
-  xcrun clang "${flags[@]}" Sources/"$role"/*.m "${libs[@]}" -o "$contents/MacOS/$binary"
+  local frameworks=("${libs[@]}")
+  if [[ "$role" == Display ]]; then
+    frameworks=(-framework AppKit -framework CoreGraphics)
+  fi
+  xcrun clang "${flags[@]}" Sources/"$role"/*.m "${frameworks[@]}" -o "$contents/MacOS/$binary"
   codesign --force --sign - --timestamp=none "$app"
   codesign --verify --strict "$app"
   echo "Built $app"
 }
 
-if [[ "${1:-all}" != client ]]; then
+target="${1:-all}"
+if [[ "$target" == host || "$target" == all ]]; then
   bundle Host "MacWeave Host" MacWeaveHost host true
 fi
-if [[ "${1:-all}" != host ]]; then
+if [[ "$target" == client || "$target" == all ]]; then
   bundle Client MacWeave MacWeave client false
+fi
+if [[ "$target" == display || "$target" == all ]]; then
+  bundle Display "MacWeave Display" MacWeaveDisplay display true
 fi

@@ -11,7 +11,7 @@ Keep your editor open on one Mac and place a browser from another Mac next to it
 
 ## Build
 
-Use two unlocked Apple silicon Macs running macOS 15 or newer, with the intended users signed in. Building requires Xcode and the macOS SDK. The apps use Objective-C and system frameworks. The current UI is in Simplified Chinese.
+Use two Apple silicon Macs running macOS 15 or newer, with the intended users signed in. Unlock both Macs for initial setup. Building requires Xcode and the macOS SDK. The apps use Objective-C and system frameworks. The current UI is in Simplified Chinese.
 
 ```sh
 git clone https://github.com/blushgo/macweave.git
@@ -21,6 +21,8 @@ bash Tools/build.sh
 ```
 
 The script produces locally signed, unnotarized bundles in `build/`. To build on each Mac separately, pass `host` or `client` to the build script.
+
+For a headless host, [MacWeave Display](docs/headless-display.md#english) can maintain a 2560 × 1440 HiDPI desktop at 60 Hz across disconnects. Only the optional display component starts at GUI login, and only after explicit opt-in.
 
 ## Connect
 
@@ -47,12 +49,14 @@ Opening or restoring an app from the remote Dock keeps the full-screen desktop i
 
 ## Work across windows
 
+With both apps updated, you can connect while the signed-in host is locked, provided it is reachable and authorized. If it locks during a session, the client closes the mirrors and waits. Unlock the host to reconnect and refresh the window list automatically. Choose **断开连接** to cancel. Locking the client disconnects it. MacWeave does not show the lock screen or accept a login password.
+
 - Click a window to focus it. Input waits for matching focus on the host. Move by dragging an empty part of the title bar and resize from the bottom-right corner.
 - Use the remote app menus or its red, yellow and green controls. **远程窗口** lists remote windows and restores minimized ones. **Control-Command-F** requests full screen. Switch local Spaces as usual.
-- Enable ABC and Simplified Pinyin on both Macs for input source synchronization. Some candidate panels and transient UI are outside the captured window.
+- Enable ABC and Simplified Pinyin on both Macs. Update both apps to see the host's compact horizontal Pinyin candidate strip next to the editing window. Use a number key to select a word, or click a candidate and press Space to confirm. Escape cancels composition. Expanded panels and third-party input methods may be unavailable.
 - **Command-comma** opens connection status. **断开连接** disconnects. **Command-Q** quits the client and leaves the host apps running.
 
-The foreground window gets one hardware HEVC stream targeting 60 fps, up to a 5K pixel budget. Background windows receive periodic JPEG previews. The client reports frames submitted to the display layer. This measurement cannot establish the physical refresh rate or input latency.
+The foreground window gets one hardware HEVC stream targeting 60 fps, up to a 5K pixel budget. The client disables extra system shadows on mirrored windows to reduce compositing work. Background windows receive periodic JPEG previews. The client reports frames submitted to the display layer. This measurement cannot establish the physical refresh rate or input latency.
 
 MacWeave uses private macOS interfaces for some window, Space and virtual display operations. Changes to macOS can break them. The desktop reflects the current Space on the primary display. The viewer does not support login or lock screen interaction, protected content, audio, shared clipboard or file transfer.
 

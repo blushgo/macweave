@@ -420,7 +420,9 @@ Twin *createTwin(NSDictionary *r) {
     w.movable = NO;
     w.backgroundColor = NSColor.clearColor;
     w.opaque = NO;
-    w.hasShadow = YES;
+    // Each transparent mirror otherwise needs a separate live shadow mask,
+    // even when only a different window is receiving video.
+    w.hasShadow = NO;
     w.acceptsMouseMovedEvents = YES;
     if (desktop) {
         w.movable = YES;
