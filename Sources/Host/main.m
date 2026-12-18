@@ -90,6 +90,7 @@ static void checkSession(void) {
     if (next == previous)
         return;
     phase = next;
+    NSString *submitted = loginScreen.submittedTicket;
     loginScreen = nil;
     if (next == MWRefused) {
         finish();
@@ -97,7 +98,8 @@ static void checkSession(void) {
         stopSharing();
         enqueue(message(@{@"event" : @"locked", @"loginView" : @(loginEnabled())}), MWStatus);
     } else {
-        enqueue(message(@{@"event" : @"unlocked"}), MWStatus);
+        enqueue(message(submitted ? @{@"event":@"unlocked", @"submittedTicket":submitted} :
+                                    @{@"event":@"unlocked"}), MWStatus);
         // The viewer closes this channel on receipt. Bound the wait if it stalls.
         later(3, ^{
             finish();

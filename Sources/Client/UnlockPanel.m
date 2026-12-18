@@ -21,7 +21,7 @@ void MWEditAutoUnlock(MWAutoUnlock *option, MWEndpoint *endpoint, NSString *(^ve
         [alert addButtonWithTitle:@"取消"];
         [alert addButtonWithTitle:@"关闭并删除密码"];
         if ([alert runModal] == NSAlertSecondButtonReturn && ![option remove])
-            notice(@"已停用，但钥匙串条目未能删除", @"请解锁原本机钥匙串，再从此菜单重试删除。");
+            notice(@"已停用，但钥匙串条目未能删除", @"请确认原钥匙串仍是默认钥匙串，解锁后从此菜单重试删除。");
         return;
     }
     NSString *binding = verifiedBinding();

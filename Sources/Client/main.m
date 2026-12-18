@@ -9,6 +9,7 @@
 #import "LoginWindow.h"
 #import "AutoUnlock.h"
 #import "UnlockPanel.h"
+#import <Carbon/Carbon.h>
 
 static NSMutableDictionary<NSNumber *, Twin *> *twins;
 static NSNumber *front, *lastFront;
@@ -427,6 +428,29 @@ static void start(BOOL explicitConnect) {
     updateMenus();
     displayStatus();
 }
+// AppKit can reopen the viewer without a click, for instance at sign-in.
+// Never use the focus we request ourselves as evidence of a user launch.
+static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
+    if (event.eventClass != kCoreEventClass || event.eventID != kind ||
+        [event paramDescriptorForKeyword:keyAELaunchedAsLogInItem] ||
+        [event paramDescriptorForKeyword:keyAELaunchedAsServiceItem])
+        return NO;
+    pid_t sender = [event attributeDescriptorForKeyword:keySenderPIDAttr].int32Value;
+    if (sender <= 1)
+        return NO;
+    NSString *path = [NSRunningApplication runningApplicationWithProcessIdentifier:sender].executableURL.path;
+    return [path isEqual:@"/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"] ||
+           [path isEqual:@"/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder"];
+}
+static void launchConnection(BOOL direct) {
+    if (!direct && autoUnlock.enabled) {
+        state = @"等待主动连接";
+        note = @"点「连接远程 Mac」后，才会在需要时使用钥匙串自动解锁。";
+        displayStatus();
+        return;
+    }
+    start(direct);
+}
 static void fail(NSString *message, BOOL retry) {
     disconnect();
     state = message;
@@ -741,9 +765,10 @@ static void position(void) {
                                                 usingBlock:^(NSNotification *n) {
                                                     menuDepth = MAX(0, menuDepth - 1);
                                                 }];
-    [NSApp activateIgnoringOtherApps:YES];
+    BOOL direct = [n.userInfo[NSApplicationLaunchIsDefaultLaunchKey] boolValue] &&
+                  desktopLaunch(NSAppleEventManager.sharedAppleEventManager.currentAppleEvent, kAEOpenApplication);
     showStatus();
-    start(YES);
+    launchConnection(direct);
     repeat(.1, ^{
         if ((waiting || connected || nextTry > 0) && isLocked()) {
             disconnect();
@@ -804,7 +829,8 @@ static void position(void) {
     if (!connected) {
         if (!waiting) {
             tries = 0;
-            start(YES);
+            launchConnection(desktopLaunch(NSAppleEventManager.sharedAppleEventManager.currentAppleEvent,
+                                           kAEReopenApplication));
         }
         showStatus();
     } else if (desktopTitle()) {

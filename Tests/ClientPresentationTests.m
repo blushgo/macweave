@@ -17,6 +17,7 @@ static int presentations, dismissals, prepared;
 @interface TestOption : MWAutoUnlock
 @end
 @implementation TestOption
+- (BOOL)enabled { return YES; }
 - (BOOL)matches:(NSString *)value { return [value isEqual:@"synthetic"]; }
 @end
 
@@ -108,6 +109,9 @@ static void login(void) {
     localLock = NO;
     endpoint = [[MWEndpoint alloc] initWithUser:@"tester" source:@"192.0.2.1" address:@"192.0.2.2"];
     autoUnlock = [[TestOption alloc] initWithDefaults:nil keychain:NULL];
+    assert(!desktopLaunch(nil, kAEOpenApplication));
+    launchConnection(NO);
+    assert(!linkSession && !waiting && !foregroundConnect);
     for (int i = 0; i < 5; i++) {
         active = i != 2;
         foregroundConnect = i != 1;

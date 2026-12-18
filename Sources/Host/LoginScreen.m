@@ -127,6 +127,7 @@ static BOOL automaticLayout(void) {
             return;
         if (![view isEqual:identifier]) {
             [self invalidate];
+            _submittedTicket = nil;
             view = identifier;
             IOPMAssertionID wake = kIOPMNullAssertionID;
             if (IOPMAssertionDeclareUserActivity(CFSTR("View locked Mac"), kIOPMUserActiveLocal, &wake) ==
@@ -171,6 +172,7 @@ static BOOL automaticLayout(void) {
     if (![view isEqual:identifier])
         return;
     if ([op isEqual:@"loginEnd"]) {
+        _submittedTicket = nil;
         [self invalidate];
         view = nil;
         return;
@@ -180,6 +182,7 @@ static BOOL automaticLayout(void) {
     BOOL valid = MWLoginTicket(d[@"ticket"], ticket, issued, previous, prior, now());
     BOOL automatic = [d[@"automatic"] isEqual:@YES];
     if (!valid || ![self allowsKeys] || (automatic && (submitted || !automaticLayout()))) {
+        _submittedTicket = nil;
         [self invalidate];
         reply(@{@"event":@"loginStopped", @"view":identifier});
         return;
@@ -189,11 +192,14 @@ static BOOL automaticLayout(void) {
     CGEventRef down = CGEventCreateKeyboardEvent(NULL, key, true);
     CGEventRef up = CGEventCreateKeyboardEvent(NULL, key, false);
     BOOL delivered = down && up && [self allowsKeys];
+    _submittedTicket = nil;
     if (delivered) {
         CGEventSetFlags(down, [d[@"flags"] unsignedIntValue]);
         CGEventSetFlags(up, [d[@"flags"] unsignedIntValue]);
         CGEventPostToPid(owner, down);
         CGEventPostToPid(owner, up);
+        if (automatic && key == 36)
+            _submittedTicket = [d[@"ticket"] copy];
     }
     if (down)
         CFRelease(down);

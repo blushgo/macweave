@@ -60,7 +60,12 @@ static BOOL exercise(NSUserDefaults *prefs, SecKeychainRef store, uint8_t *rando
     [option confirmed];
     CHECK(reload().enabled);
     NSDictionary *saved = [prefs dictionaryForKey:@"LocalAutoUnlockV1"];
-    CHECK(saved.count == 2 && [saved[@"account"] hasPrefix:binding]);
+    CHECK(saved.count == 3 && [saved[@"account"] hasPrefix:binding]);
+    NSMutableDictionary *moved = [saved mutableCopy];
+    moved[@"store"] = [NSMutableData dataWithLength:32];
+    [prefs setObject:moved forKey:@"LocalAutoUnlockV1"];
+    CHECK(![reload() remove] && reload().enrolled && !reload().enabled);
+    [prefs setObject:saved forKey:@"LocalAutoUnlockV1"];
     CHECK([option attempt:binding submit:submit] && calls == 2);
     option = reload(); // Dropped session, even a late success cannot re-enable it.
     [option confirmed];

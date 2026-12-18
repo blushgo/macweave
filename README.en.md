@@ -60,7 +60,7 @@ Verify the remote system prompt, account and keyboard layout before clicking **�
 **Automatic unlock on connect is off by default.** Anyone with access to the unlocked viewer Mac may be able to unlock the remote session. Only enable it on trusted devices.
 
 1. While connected, choose **MacWeave → 连接时自动解锁…**. Verify the account and address, enter the remote login password twice on the viewer and choose **保存到钥匙串并开启**. Requires an ABC or US layout and 1–128 printable ASCII characters.
-2. On the next foreground launch or explicit connection to a locked Mac, keep the viewer focused. Press Esc or switch away to cancel the three-second countdown. A lock during use, a background connection or an automatic retry never triggers submission.
+2. Keep the viewer focused when you next connect to a locked Mac. If macOS restores the app or the viewer cannot verify a launch from Dock or Finder, click **连接远程 Mac** to connect. Press Esc or switch away to cancel the three-second countdown. A lock during use, a background connection or an automatic retry never triggers submission.
 3. Without timely confirmation the option pauses. Check the system field before entering anything manually. To disable, change passwords or switch hosts, use **关闭并删除密码** in the same menu. Enroll again if needed.
 
 MacWeave uses its existing SSH connection without Apple Screen Sharing. macOS may restrict capture or input. The client can keep waiting if either is unavailable. This feature requires an existing logged-in session and does not cover logout, first login after restart or FileVault preboot.

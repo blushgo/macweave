@@ -89,6 +89,9 @@ int main(int argc, char **argv) {
         assert(loginRequests == (int)allowed);
         if (allowed)
             expect(@"loginFrame");
+        NSString *submitted = [scenario isEqual:@"locked"] ? NSUUID.UUID.UUIDString : nil;
+        if (submitted)
+            [loginScreen setValue:submitted forKey:@"submittedTicket"];
         handle(@{@"op" : @"ping"});
         expect(@"pong");
 
@@ -99,7 +102,7 @@ int main(int argc, char **argv) {
         lockedSignal = NO;
         checkSession();
         dispatch_resume(writer);
-        expect(@"unlocked");
+        assert([expect(@"unlocked")[@"submittedTicket"] ?: @"" isEqual:submitted ?: @""]);
         handle(@{@"op" : @"loginPress"});
         handle(@{@"op" : @"key"});
         assert(phase == MWReconnect && !inputs && loginRequests == (allowed ? 2 : 0));

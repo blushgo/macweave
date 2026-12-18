@@ -1,5 +1,7 @@
 #import "AutoUnlock.h"
 #import "Login.h"
+#import <CommonCrypto/CommonDigest.h>
+#include <limits.h>
 
 void MWClearBytes(void *buffer, size_t count) {
     volatile uint8_t *p = buffer;
@@ -35,6 +37,18 @@ BOOL MWLoginStrokes(const uint8_t *bytes, size_t count, MWLoginStroke *keys) {
 static NSString *const preference = @"LocalAutoUnlockV1";
 static const char service[] = "io.github.blushgo.macweave.client.unlock.v1";
 
+// A changed default must not turn a lookup in a different keychain into a
+// successful deletion. Keep the path itself out of preferences.
+static NSData *storeTag(SecKeychainRef store) {
+    char path[PATH_MAX + 1];
+    UInt32 length = sizeof path;
+    if (SecKeychainGetPath(store, &length, path) || !length || length > sizeof path)
+        return nil;
+    unsigned char tag[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(path, length, tag);
+    return [NSData dataWithBytes:tag length:sizeof tag];
+}
+
 // Scope every operation to one local file keychain and the creator's default
 // ACL. Never search the user's other keychains or prompt during a connection.
 static BOOL accessItem(SecKeychainRef override, BOOL (^operation)(SecKeychainRef)) {
@@ -60,6 +74,7 @@ static BOOL accessItem(SecKeychainRef override, BOOL (^operation)(SecKeychainRef
     NSUserDefaults *preferences;
     id localStore;
     NSString *account, *pending;
+    NSData *originalStore;
 }
 - (instancetype)init {
     return [self initWithDefaults:NSUserDefaults.standardUserDefaults keychain:NULL];
@@ -68,11 +83,16 @@ static BOOL accessItem(SecKeychainRef override, BOOL (^operation)(SecKeychainRef
     if ((self = [super init])) {
         preferences = defaults;
         localStore = (__bridge id)keychain;
-        NSString *saved = [preferences dictionaryForKey:preference][@"account"];
+        NSDictionary *row = [preferences dictionaryForKey:preference];
+        NSString *saved = row[@"account"];
+        NSData *tag = row[@"store"];
         if ([saved isKindOfClass:NSString.class] && saved.length == 81 &&
+            [tag isKindOfClass:NSData.class] && tag.length == CC_SHA256_DIGEST_LENGTH &&
             [saved characterAtIndex:44] == '.' && MWLoginUUID([saved substringFromIndex:45]) &&
-            [[NSData alloc] initWithBase64EncodedString:[saved substringToIndex:44] options:0].length == 32)
+            [[NSData alloc] initWithBase64EncodedString:[saved substringToIndex:44] options:0].length == 32) {
             account = saved;
+            originalStore = tag;
+        }
     }
     return self;
 }
@@ -81,13 +101,14 @@ static BOOL accessItem(SecKeychainRef override, BOOL (^operation)(SecKeychainRef
 }
 - (BOOL)enabled {
     NSDictionary *saved = [preferences dictionaryForKey:preference];
-    return [account isEqual:saved[@"account"]] && [saved[@"enabled"] isEqual:@YES];
+    return [account isEqual:saved[@"account"]] && [originalStore isEqual:saved[@"store"]] &&
+           [saved[@"enabled"] isEqual:@YES];
 }
 - (BOOL)matches:(NSString *)binding {
     return binding.length == 44 && self.enabled && [account hasPrefix:binding];
 }
 - (void)setEnabled:(BOOL)enabled {
-    [preferences setObject:@{@"account":account, @"enabled":@(enabled)} forKey:preference];
+    [preferences setObject:@{@"account":account, @"store":originalStore, @"enabled":@(enabled)} forKey:preference];
 }
 - (BOOL)enroll:(NSString *)binding bytes:(const uint8_t *)bytes count:(size_t)count {
     if (account || binding.length != 44 || [[NSData alloc] initWithBase64EncodedString:binding options:0].length != 32 ||
@@ -95,6 +116,9 @@ static BOOL accessItem(SecKeychainRef override, BOOL (^operation)(SecKeychainRef
         return NO;
     NSString *item = [binding stringByAppendingFormat:@".%@", NSUUID.UUID.UUIDString];
     if (!accessItem((__bridge SecKeychainRef)localStore, ^BOOL(SecKeychainRef store) {
+        self->originalStore = storeTag(store);
+        if (!self->originalStore)
+            return NO;
         return SecKeychainAddGenericPassword(store, sizeof(service) - 1, service, (UInt32)item.length,
             item.UTF8String, (UInt32)count, bytes, NULL) == errSecSuccess;
     }))
@@ -109,6 +133,8 @@ static BOOL accessItem(SecKeychainRef override, BOOL (^operation)(SecKeychainRef
         return YES;
     [self setEnabled:NO];
     if (!accessItem((__bridge SecKeychainRef)localStore, ^BOOL(SecKeychainRef store) {
+        if (![self->originalStore isEqual:storeTag(store)])
+            return NO;
         SecKeychainItemRef item = NULL;
         OSStatus result = SecKeychainFindGenericPassword(store, sizeof(service) - 1, service,
             (UInt32)self->account.length, self->account.UTF8String, NULL, NULL, &item);
@@ -120,6 +146,7 @@ static BOOL accessItem(SecKeychainRef override, BOOL (^operation)(SecKeychainRef
     }))
         return NO;
     account = nil;
+    originalStore = nil;
     [preferences removeObjectForKey:preference];
     return YES;
 }
@@ -129,6 +156,8 @@ static BOOL accessItem(SecKeychainRef override, BOOL (^operation)(SecKeychainRef
     // Fail closed across reconnects. Only a timely unlock from this viewer can rearm it.
     [self setEnabled:NO];
     BOOL sent = accessItem((__bridge SecKeychainRef)localStore, ^BOOL(SecKeychainRef store) {
+        if (![self->originalStore isEqual:storeTag(store)])
+            return NO;
         void *data = NULL;
         UInt32 count = 0;
         OSStatus result = SecKeychainFindGenericPassword(store, sizeof(service) - 1, service,

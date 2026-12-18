@@ -42,7 +42,7 @@ static NSImage *loginImage(id encoded) {
     BOOL armed;
     MWAutoUnlock *automatic;
     double expires, submitAt, sentAt;
-    NSString *manualReason;
+    NSString *manualReason, *submittedTicket;
 }
 - (instancetype)initWithLink:(Link *)link target:(id)target {
     self = [super initWithContentRect:NSMakeRect(0, 0, 1024, 640)
@@ -91,6 +91,7 @@ static NSImage *loginImage(id encoded) {
 }
 - (void)manualOnly:(NSString *)reason {
     automatic = nil;
+    submittedTicket = nil;
     expires = submitAt = sentAt = 0;
     manualReason = reason;
     keyboard.title = @"启用键盘";
@@ -135,6 +136,7 @@ static NSImage *loginImage(id encoded) {
         return;
     }
     sentAt = now();
+    submittedTicket = ticket;
     keyboard.enabled = NO;
     keyboard.title = @"已提交";
     hint.stringValue = @"已提交一次，正在等待远程 Mac 确认解锁…";
@@ -190,7 +192,8 @@ static NSImage *loginImage(id encoded) {
     [connection post:@{@"op":@"loginFrame", @"view":view}];
 }
 - (void)receiveLogin:(NSDictionary *)packet {
-    if ([packet[@"event"] isEqual:@"unlocked"] && sentAt && now() - sentAt < 8 && [self activeViewer]) {
+    if ([packet[@"event"] isEqual:@"unlocked"] && [submittedTicket isEqual:packet[@"submittedTicket"]] &&
+        sentAt && now() - sentAt < 8 && [self activeViewer]) {
         [automatic confirmed];
         updateMenus();
         [self manualOnly:nil];
