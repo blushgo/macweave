@@ -1,5 +1,6 @@
 #import "Link.h"
 #import "Endpoint.h"
+#import "Preferences.h"
 #import "Decoder.h"
 #import "Login.h"
 #include <sys/ioctl.h>
@@ -32,7 +33,7 @@
         return;
     }
     [self post:@{@"op" : @"hello", @"v" : @(MWProtocolVersion), @"waitForUnlock" : @YES, @"loginView" : @YES,
-                 @"loginVideo" : @YES, @"syncWindows" : @(enabled)}];
+                 @"loginVideo" : @YES, @"syncWindows" : @(enabled), @"profile" : MWPreferredVideo()}];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         [self read:endpoint];
     });

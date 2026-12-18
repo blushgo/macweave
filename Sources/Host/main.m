@@ -8,6 +8,7 @@
 #import "TransferPasteboard.h"
 #import "Login.h"
 #import "LoginScreen.h"
+#import "HostSettings.h"
 
 NSSet<NSString *> *MWExclusions;
 BOOL MWDesktopAllowed, MWAudioAllowed;
@@ -98,6 +99,18 @@ static void finish(void) {
     stopSharing();
     [NSApp terminate:nil];
 }
+static void showHostStatus(void) {
+    MWShowHostStatus(phase == MWWaitingForUnlock, syncingWindows(), MWDesktopAllowed, ^{
+        if (phase != MWStreaming && phase != MWWaitingForUnlock)
+            return;
+        phase = MWRefused;
+        loginScreen = nil;
+        stopSharing();
+        // Retire input and queued frames before asking the viewer to stop retries.
+        enqueue(message(@{@"event":@"hostStopped"}), MWStatus);
+        later(.4, ^{ finish(); });
+    });
+}
 static void checkSession(void) {
     MWSessionPhase previous = phase;
     if (previous != MWStreaming && previous != MWWaitingForUnlock)
@@ -112,6 +125,7 @@ static void checkSession(void) {
         finish();
     } else if (next == MWWaitingForUnlock) {
         stopSharing();
+        showHostStatus();
         enqueue(message(@{@"event" : @"locked", @"loginView" : @(loginEnabled()),
                           @"loginVideo" : @(loginEnabled())}), MWStatus);
     } else {
@@ -147,6 +161,9 @@ static void handle(NSDictionary *d) {
             @"busy" : @(lock < 0),
             @"transfer" : @(phase == MWStreaming ? allowedTransfers() : 0),
             @"windowSync" : @YES,
+            @"videoSettings" : @YES,
+            @"shareDesktop" : @(MWDesktopAllowed),
+            @"allowAudio" : @(MWAudioAllowed),
             @"appAudio" : @(phase == MWStreaming && MWAudioAllowed),
             @"holding" : @(phase == MWWaitingForUnlock),
             @"unlockAccount" : loginEnabled() ? NSUserName() : @"",
@@ -163,8 +180,9 @@ static void handle(NSDictionary *d) {
         if (phase == MWStreaming) {
             if (loginEnabled())
                 handoffDeadline = now() + 3;
-            startCatalog(!d[@"syncWindows"] || [d[@"syncWindows"] isEqual:@YES]);
+            startCatalog(!d[@"syncWindows"] || [d[@"syncWindows"] isEqual:@YES], d[@"profile"]);
         }
+        showHostStatus();
         return;
     }
     if ([op isEqual:@"bye"]) {
@@ -212,8 +230,12 @@ static void handle(NSDictionary *d) {
             notifyClient(reply);
         return;
     }
-    if (phase == MWStreaming)
+    if (phase == MWStreaming) {
+        BOOL previous = syncingWindows();
         request(d);
+        if (previous != syncingWindows())
+            showHostStatus();
+    }
 }
 static void run(NSString *token) {
     int input = sessionChannel(token, NO);
@@ -255,78 +277,6 @@ static void run(NSString *token) {
             finish();
     });
 }
-@interface Setup : NSObject
-@end
-@implementation Setup
-- (void)privacy:(NSButton *)sender {
-    NSString *p = sender.tag ? @"Privacy_Accessibility" : @"Privacy_ScreenCapture";
-    [NSWorkspace.sharedWorkspace
-        openURL:[NSURL URLWithString:[@"x-apple.systempreferences:com.apple.preference.security?"
-                                         stringByAppendingString:p]]];
-}
-- (void)show {
-    NSAlert *a = [NSAlert new];
-    a.messageText = @"MacWeave Host";
-    a.informativeText =
-        @"在系统设置中允许屏幕录制和辅助功能。共享主屏后，已配对的客户端还可以看到桌面、Dock 和通知，并操作主屏。";
-    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
-    NSArray *keys = @[ MWShareDesktop, MWAllowLogin, MWAllowAudio, MWAllowText, MWAllowFiles ];
-    NSArray *names = @[ @"同时共享主屏桌面和 Dock", @"允许查看系统锁屏并用键盘解锁（需共享主屏）",
-                        @"允许收听当前应用的声音（包括该应用的其他窗口）",
-                        @"允许手动传送纯文本剪贴板（16 KiB）", @"允许手动传送单个文件（1 MiB）" ];
-    NSMutableArray<NSButton *> *boxes = [NSMutableArray array];
-    for (NSUInteger i = 0; i < keys.count; i++) {
-        NSButton *box = [NSButton checkboxWithTitle:names[i] target:nil action:nil];
-        box.state = [prefs boolForKey:keys[i]] ? NSControlStateValueOn : NSControlStateValueOff;
-        [boxes addObject:box];
-    }
-    NSStackView *stack = [NSStackView stackViewWithViews:boxes];
-    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
-    stack.alignment = NSLayoutAttributeLeading;
-    stack.spacing = 7;
-    [stack addArrangedSubview:[NSTextField labelWithString:@"排除应用（Bundle ID，多个用逗号分隔）"]];
-    NSTextField *excluded = [NSTextField textFieldWithString:[prefs stringForKey:MWExcludedBundleIDs] ?: @""];
-    excluded.placeholderString = @"例如 com.apple.mail, com.apple.Messages";
-    excluded.lineBreakMode = NSLineBreakByClipping;
-    excluded.usesSingleLineMode = YES;
-    [excluded setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
-                                       forOrientation:NSLayoutConstraintOrientationHorizontal];
-    [stack addArrangedSubview:excluded];
-    [excluded.widthAnchor constraintEqualToConstant:405].active = YES;
-    NSTextField *hint = [NSTextField wrappingLabelWithString:
-        @"点「完成」后下次连接生效。设置排除项时暂停整个主屏共享，仍可看到其他应用中的引用内容。文件接收和发送目录为 ~/MacWeave/Inbox 和 ~/MacWeave/Outbox。"];
-    hint.textColor = NSColor.secondaryLabelColor;
-    hint.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
-    hint.preferredMaxLayoutWidth = 405;
-    [stack addArrangedSubview:hint];
-    [hint.widthAnchor constraintEqualToConstant:405].active = YES;
-    stack.frame = (NSRect){NSZeroPoint, stack.fittingSize};
-    a.accessoryView = stack;
-    BOOL ax = AXIsProcessTrusted(), sc = CGPreflightScreenCaptureAccess();
-    [a addButtonWithTitle:@"完成"];
-    [a addButtonWithTitle:sc ? @"录屏已允许" : @"设置录屏…"];
-    [a addButtonWithTitle:ax ? @"辅助功能已允许" : @"设置辅助功能…"];
-    [NSApp activateIgnoringOtherApps:YES];
-    NSModalResponse reply = a.runModal;
-    while (reply == NSAlertFirstButtonReturn) {
-        NSArray *ids = MWParseExclusions(excluded.stringValue);
-        if (ids) {
-            [prefs setObject:[ids componentsJoinedByString:@", "] forKey:MWExcludedBundleIDs];
-            for (NSUInteger i = 0; i < keys.count; i++)
-                [prefs setBool:boxes[i].state == NSControlStateValueOn forKey:keys[i]];
-            break;
-        }
-        a.informativeText = @"排除列表有误。请填写完整的应用 Bundle ID，例如 com.apple.mail。";
-        [excluded selectText:nil];
-        reply = a.runModal;
-    }
-    if (reply > NSAlertFirstButtonReturn) {
-        NSButton *b = [NSButton new];
-        b.tag = reply == NSAlertThirdButtonReturn;
-        [self privacy:b];
-    }
-}
-@end
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
@@ -336,7 +286,7 @@ int main(int argc, const char *argv[]) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [NSApp finishLaunching];
         if (argc != 3 || strcmp(argv[1], "--session")) {
-            [[Setup new] show];
+            MWShowHostSettings();
             return 0;
         }
         id activity =

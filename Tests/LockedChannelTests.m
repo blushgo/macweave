@@ -10,9 +10,16 @@ static int starts, stops, inputs, loginRequests;
 static int holds, releases;
 void MWBeginUnlockHandoff(void) { holds++; }
 void MWEndUnlockHandoff(void) { releases++; }
-static BOOL syncing;
+static BOOL syncing, indicatorWaiting, indicatorSync;
+static void (^stopSession)(void);
+void MWShowHostSettings(void) { abort(); }
+void MWShowHostStatus(BOOL waiting, BOOL windows, BOOL desktop, void (^stop)(void)) {
+    indicatorWaiting = waiting;
+    indicatorSync = windows;
+    stopSession = [stop copy];
+}
 BOOL syncingWindows(void) { return syncing; }
-void startCatalog(BOOL enabled) { syncing = enabled; starts++; }
+void startCatalog(BOOL enabled, NSDictionary *profile) { syncing = enabled; starts++; }
 void endCatalog(void) { stops++; }
 void releaseInput(void) {}
 void shutdownDisplays(void) {}
@@ -59,7 +66,8 @@ int main(int argc, char **argv) {
         output = p[1];
         writer = dispatch_queue_create("test.lock", DISPATCH_QUEUE_SERIAL);
         BOOL desktopOnly = [scenario isEqual:@"desktop"];
-        lockedSignal = !desktopOnly && ![scenario isEqual:@"live"];
+        BOOL stopping = [scenario isEqual:@"stop"];
+        lockedSignal = !desktopOnly && !stopping && ![scenario isEqual:@"live"];
         MWDesktopAllowed = ![scenario isEqual:@"private"];
         BOOL optIn = ![scenario isEqual:@"default"], viewer = ![scenario isEqual:@"legacy"];
         [NSUserDefaults.standardUserDefaults registerDefaults:@{MWAllowLogin : @(optIn)}];
@@ -72,9 +80,21 @@ int main(int argc, char **argv) {
         handle(hello);
         NSDictionary *reply = expect(@"hello");
         assert([reply[@"holding"] boolValue] == lockedSignal);
+        assert(stopSession && indicatorWaiting == lockedSignal && indicatorSync == syncing);
+        assert([reply[@"videoSettings"] isEqual:@YES] && [reply[@"shareDesktop"] boolValue] == MWDesktopAllowed);
         assert([reply[@"loginVideo"] boolValue] == allowed);
         assert([reply[@"loginView"] boolValue] == (lockedSignal && allowed));
         assert([reply[@"unlockAccount"] isEqual:(allowed ? NSUserName() : @"")]);
+        if (stopping) {
+            dispatch_suspend(writer);
+            notifyClient(@{@"event":@"list"});
+            stopSession();
+            handle(@{@"op":@"key"});
+            dispatch_resume(writer);
+            expect(@"hostStopped");
+            assert(phase == MWRefused && stops == 1 && !inputs && !lockedSignal);
+            return 0;
+        }
         if (!lockedSignal) {
             assert(phase == MWStreaming && starts == 1);
             assert([reply[@"windowSync"] isEqual:@YES] && syncing == !desktopOnly);
@@ -104,7 +124,7 @@ int main(int argc, char **argv) {
             assert([expect(@"locked")[@"loginView"] boolValue] && stops == 1);
             assert(releases == 1);
         }
-        assert(phase == MWWaitingForUnlock);
+        assert(phase == MWWaitingForUnlock && indicatorWaiting);
         handle(@{@"op":@"unlockHandoff"});
         assert(holds == ((desktopOnly || [scenario isEqual:@"live"]) ? 1 : 0));
         assert(!sendPacket(message(@{@"event" : @"list"})));

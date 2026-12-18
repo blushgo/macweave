@@ -1,4 +1,5 @@
 #import "Catalog.h"
+#import "VideoProfile.h"
 #import "Candidates.h"
 #import "DesktopSource.h"
 #import "Access.h"
@@ -300,9 +301,10 @@ static void scan(void) {
                                      });
                                  }];
 }
-void startCatalog(BOOL syncWindows) {
+void startCatalog(BOOL syncWindows, NSDictionary *profile) {
     syncing = syncWindows;
     lane = [VideoLane new];
+    lane.profile = MWValidVideoProfile(profile) ? profile : MWDefaultVideoProfile();
     desktop = [MWDesktopSource new];
     scan();
     repeat(.38, ^{
@@ -347,6 +349,14 @@ void request(NSDictionary *d) {
     NSString *t = d[@"op"];
     if (!lane || ![t isKindOfClass:NSString.class])
         return;
+    if ([t isEqual:@"videoProfile"]) {
+        NSDictionary *profile = d[@"profile"];
+        if (MWValidVideoProfile(profile) && ![lane.profile isEqual:profile]) {
+            lane.profile = profile;
+            scan();
+        }
+        return;
+    }
     if ([t isEqual:@"syncWindows"]) {
         id enabled = d[@"enabled"];
         if (![enabled isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)enabled) != CFBooleanGetTypeID() ||

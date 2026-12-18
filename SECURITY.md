@@ -8,7 +8,7 @@
 - 连接前关闭敏感窗口。窗口最小化、切到其他空间或放到后台均不能替代访问控制。
 - 远端锁屏会暂停同步，已验证的客户端可以保持连接并在解锁后自动恢复。若希望解锁后仍停止共享，请在本机点击「断开连接」或退出客户端。
 - 客户端绑定指定的本机 IPv4 地址。实际网络路径由系统路由决定。填写雷雳网桥地址后，仍应在系统中确认所用接口。
-- 需要停止共享时，从客户端断开。若要撤销后续访问，移除发送端的录屏和辅助功能权限，并检查该 SSH 账户的授权密钥。
+- 需要停止共享时，从客户端或发送端菜单栏的 MacWeave 断开。断开不会锁定远端 Mac。若要撤销后续访问，移除发送端的录屏和辅助功能权限，并检查该 SSH 账户的授权密钥。
 
 ## 锁屏交互
 
@@ -24,7 +24,7 @@
 
 ## 主屏共享
 
-「同时共享主屏桌面和 Dock」默认关闭。开启后，有权登录该 SSH 用户的客户端可以看到和操作当前主屏，包括桌面文件、可见的通知、Dock 和菜单栏。独立窗口的筛选与菜单隐藏规则无法遮住整屏中的这些内容。桌面失焦时仍会低频传输预览。要停止整屏共享，请关闭桌面窗口。要对后续连接关闭此功能，请在发送端取消勾选并点「完成」，然后断开当前会话。此偏好由登录用户控制，无法限制已有此账号 shell 权限的人。
+「共享主屏桌面和程序坞」默认关闭。开启后，有权登录该 SSH 用户的客户端可以看到和操作当前主屏，包括桌面文件、可见的通知、Dock 和菜单栏。独立窗口的筛选与菜单隐藏规则无法遮住整屏中的这些内容。桌面失焦时仍会低频传输预览。要停止整屏共享，请关闭桌面窗口。要对后续连接关闭此功能，请在发送端取消勾选并点「完成」，然后断开当前会话。此偏好由登录用户控制，无法限制已有此账号 shell 权限的人。
 
 客户端的「同步远程窗口」是显示偏好。两端更新后，关闭它会停发独立窗口画面和菜单，桌面输入仍需核对焦点窗口和进程标识。已共享的主屏画面仍可能包含应用、通知和系统弹窗。要限制可见范围，请在 Host 调整共享授权。
 
@@ -64,7 +64,7 @@ The session includes pixels, window titles, geometry, menus, focus, pointer and 
 
 ## When the host locks
 
-An authenticated viewer can wait while the host is locked. Sharing pauses on lock and resumes automatically after unlock. Disconnect or quit the viewer to prevent automatic resumption.
+An authenticated viewer can wait while the host is locked. Sharing pauses on lock and resumes automatically after unlock. Disconnect from either end or quit the viewer to prevent automatic resumption. Disconnecting does not lock the host.
 
 Lock screen viewing and keyboard control require a separate host opt-in, desktop sharing and an empty exclusions list. With those settings, the connected client requests a filtered HEVC stream of the system login process while its lock window is in the foreground. Both peers must advertise lock video support. The host checks the capture time and the client waits for a matching or newer frame in the same stream before enabling input. Losing focus clears the video and retires queued input. This can wake the display and show account information and lock messages. Background clients wait until activated. Manual keyboard forwarding requires a separate action. Authentication remains with macOS.
 

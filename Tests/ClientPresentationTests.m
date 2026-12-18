@@ -1,5 +1,6 @@
 // Exercise the real controller without creating AppKit windows, opening SSH
 // or touching the user's configured endpoint.
+#import "Preferences.h"
 #import "Windows.h"
 #import "LoginWindow.h"
 #import "AutoUnlock.h"
@@ -209,7 +210,9 @@ static void windowSync(void) {
     linkSession = [TestLink new];
     syncChanges = [NSMutableArray array];
     [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@NO, @"windowSync":@YES,
+                          @"videoSettings":@YES, @"shareDesktop":@YES, @"allowAudio":@NO,
                           @"sc":@YES, @"ax":@YES}];
+    assert(hostSupportsVideo && [hostPermissions[@"desktop"] boolValue] && ![hostPermissions[@"audio"] boolValue]);
     assert(connected && hostSupportsSync);
     twins = [@{@3:[TestMirror new]} mutableCopy];
     [controller toggleWindowSync:nil];
@@ -226,7 +229,8 @@ static void windowSync(void) {
     assert(!desktopFocus && !twins.count);
     [controller toggleWindowSync:nil];
     assert(!disabled && syncWindows && connected && [syncChanges isEqual:(@[@NO,@YES])]);
-    disconnect();
+    [controller receive:@{@"event":@"hostStopped"}];
+    assert(!connected && !waiting && !nextTry && !linkSession && !hostSupportsVideo && !hostPermissions);
     [controller toggleWindowSync:nil];
     assert(disabled && !syncWindows && syncChanges.count == 2);
     [controller toggleWindowSync:nil];

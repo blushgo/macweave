@@ -1,5 +1,5 @@
 #import "Desktop.h"
-#import "VideoSize.h"
+#import "VideoProfile.h"
 #import "Wire.h"
 #include <assert.h>
 
@@ -53,8 +53,36 @@ static void testDesktopPoints(void) {
                                  @{@"x" : @0, @"y" : @(-1)}, @{@"x" : @0, @"y" : @(NAN)} ])
         assert(!MWScreenPoint(bad, bounds, &q));
 }
+static void testVideoProfile(void) {
+    NSDictionary *defaults = MWDefaultVideoProfile();
+    assert(MWValidVideoProfile(defaults) && [defaults[@"fps"] isEqual:@60]);
+    CGSize original = CGSizeMake(5120, 2880);
+    assert(CGSizeEqualToSize(MWLimitedSize(original, defaults), original));
+    for (NSNumber *cap in @[@3840, @2560, @1920]) {
+        NSDictionary *profile = @{@"edge":cap, @"fps":@30, @"quality":@"detail"};
+        assert(MWValidVideoProfile(profile));
+        int edge = cap.intValue;
+        assert(CGSizeEqualToSize(MWLimitedSize(original, profile), CGSizeMake(edge, edge * 9 / 16)));
+        assert(CGSizeEqualToSize(MWLimitedSize(CGSizeMake(2880, 5120), profile), CGSizeMake(edge * 9 / 16, edge)));
+        assert(CGSizeEqualToSize(MWLimitedSize(CGSizeMake(800, 600), profile), CGSizeMake(800, 600)));
+    }
+    for (id bad in @[NSNull.null, @"invalid", @{}, @[], @{@"edge":@0, @"fps":@60}])
+        assert(!MWValidVideoProfile(bad));
+    for (NSString *key in @[@"edge", @"fps", @"quality", @"extra"]) {
+        for (id value in @[@NO, @(-1), @59.9, @"unknown", NSNull.null]) {
+            NSMutableDictionary *profile = defaults.mutableCopy;
+            profile[key] = value;
+            assert(!MWValidVideoProfile(profile));
+        }
+    }
+    assert(MWVideoBitrate(5120, 2880, @"balanced") == 44236800);
+    assert(MWVideoBitrate(5120, 2880, @"detail") == 66355200);
+    assert(MWVideoBitrate(5120, 2880, @"economy") == 22118400);
+    assert(MWLoginWidth == 2560 && MWLoginHeight == 1440 && MWLoginFPS == 30);
+}
 int main(void) {
     @autoreleasepool {
+        testVideoProfile();
         testRouting();
         testDesktopPoints();
         puts("OK: desktop mode transitions, stale input, 5K scale, Dock edges and letterboxing.");
