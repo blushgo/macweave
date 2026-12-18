@@ -8,19 +8,41 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <unistd.h>
 
-// The lock viewer exits after authentication. The replacement Host owns a
-// short, non-renewable display assertion while the first mirrors populate.
+static IOPMAssertionID holdDisplay(CFStringRef reason) {
+    IOPMAssertionID hold = kIOPMNullAssertionID;
+    IOReturn result = IOPMAssertionCreateWithDescription(kIOPMAssertPreventUserIdleDisplaySleep,
+        reason, NULL, NULL, NULL, 20, kIOPMAssertionTimeoutActionTurnOff, &hold);
+    return result == kIOReturnSuccess ? hold : kIOPMNullAssertionID;
+}
+static void releaseDisplay(IOPMAssertionID *hold) {
+    if (*hold != kIOPMNullAssertionID)
+        IOPMAssertionRelease(*hold);
+    *hold = kIOPMNullAssertionID;
+}
+
+// Releasing the last display assertion while waking can queue a dim request
+// before the desktop Host exists. Protect the wake itself, once per viewer.
+static IOPMAssertionID wakeLoginDisplay(void) {
+    IOPMAssertionID hold = holdDisplay(CFSTR("MacWeave lock viewer"));
+    if (hold == kIOPMNullAssertionID)
+        return hold;
+    IOPMAssertionID activity = kIOPMNullAssertionID;
+    if (IOPMAssertionDeclareUserActivity(CFSTR("View locked Mac"), kIOPMUserActiveLocal, &activity) ==
+        kIOReturnSuccess)
+        IOPMAssertionRelease(activity);
+    else
+        releaseDisplay(&hold);
+    return hold;
+}
+
+// After authentication the replacement Host owns a separate, bounded hold.
 static IOPMAssertionID handoff = kIOPMNullAssertionID;
 void MWBeginUnlockHandoff(void) {
     if (handoff == kIOPMNullAssertionID)
-        IOPMAssertionCreateWithDescription(kIOPMAssertPreventUserIdleDisplaySleep,
-            CFSTR("MacWeave unlock handoff"), NULL, NULL, NULL, 20,
-            kIOPMAssertionTimeoutActionTurnOff, &handoff);
+        handoff = holdDisplay(CFSTR("MacWeave unlock handoff"));
 }
 void MWEndUnlockHandoff(void) {
-    if (handoff != kIOPMNullAssertionID)
-        IOPMAssertionRelease(handoff);
-    handoff = kIOPMNullAssertionID;
+    releaseDisplay(&handoff);
 }
 
 pid_t MWLoginOwner(void) {
@@ -58,13 +80,16 @@ static BOOL automaticLayout(void) {
     uint32_t epoch;
     BOOL capturing, submitted, checkingLease;
     VideoLane *lane;
+    IOPMAssertionID viewerHold;
 }
 
 - (void)dealloc {
+    releaseDisplay(&viewerHold);
     [lane stop];
 }
 
 - (void)invalidate {
+    releaseDisplay(&viewerHold);
     [lane stop];
     lane = nil;
     capturing = NO;
@@ -155,11 +180,8 @@ static BOOL automaticLayout(void) {
             epoch = generation;
             if (!checkingLease)
                 [self checkLease];
-            IOPMAssertionID wake = kIOPMNullAssertionID;
-            if ([d[@"wake"] isEqual:@YES] &&
-                IOPMAssertionDeclareUserActivity(CFSTR("View locked Mac"), kIOPMUserActiveLocal, &wake) ==
-                kIOReturnSuccess)
-                IOPMAssertionRelease(wake);
+            if ([d[@"wake"] isEqual:@YES])
+                viewerHold = wakeLoginDisplay();
         }
         NSMutableDictionary *msg = [@{@"event":@"loginFrame", @"view":view, @"epoch":@(epoch)} mutableCopy];
         BOOL valid = !lane || [lane renewLogin];
