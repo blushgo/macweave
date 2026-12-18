@@ -1,6 +1,25 @@
 #pragma once
 #import "Link.h"
 #import "WindowRelations.h"
+
+typedef struct {
+    CGFloat radius;
+    BOOL shadow;
+} MWWindowShape;
+
+// A full-screen notification can arrive before the corresponding catalog
+// update. Keep square edges until both ends have returned to windowed mode.
+static inline MWWindowShape MWMirrorShape(NSDictionary *row, BOOL localFullScreen) {
+    if (localFullScreen || [row[@"full"] boolValue])
+        return (MWWindowShape){0, NO};
+    if (MWTransient(row) && (![row[@"kind"] isEqual:@"dialog"] || [row[@"parent"] unsignedIntValue]))
+        return (MWWindowShape){10, NO};
+    // Leave enough room to mask the antialiased edge of modern AppKit windows.
+    if (@available(macOS 26.0, *))
+        return (MWWindowShape){18, YES};
+    return (MWWindowShape){10, YES};
+}
+
 @interface Twin : NSWindow <NSWindowDelegate>
 @property(copy) NSDictionary *row;
 @property(readonly) BOOL desktop;

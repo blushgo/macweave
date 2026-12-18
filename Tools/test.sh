@@ -20,6 +20,14 @@ xcrun clang "${flags[@]}" "${libs[@]}" -framework Carbon -framework ApplicationS
   Tests/LockedChannelTests.m Sources/Host/TransferServer.m -o build/LockedChannelTests
 for scenario in default private legacy locked live; do build/LockedChannelTests "$scenario"; done
 echo "OK: lock screen opt-in, channel isolation, permission loss and queue retirement."
+client=()
+for file in Sources/Client/*.m; do
+  [[ "$file" == Sources/Client/main.m ]] || client+=("$file")
+done
+xcrun clang "${flags[@]}" "${libs[@]}" -framework Carbon -framework ApplicationServices -framework AVFoundation \
+  -framework CoreMedia -framework CoreVideo -framework ImageIO -framework VideoToolbox \
+  Tests/ClientPresentationTests.m "${client[@]}" -o build/ClientPresentationTests
+build/ClientPresentationTests
 xcrun clang "${flags[@]}" "${libs[@]}" Tests/WireTests.m -o build/WireTests
 build/WireTests
 xcrun clang "${flags[@]}" "${libs[@]}" Tests/CompositionTests.m -o build/CompositionTests

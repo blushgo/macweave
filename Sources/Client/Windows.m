@@ -205,6 +205,23 @@ static __weak Twin *transitioning;
 - (BOOL)desktop {
     return [_row[@"id"] isEqual:@(MWDesktopID)];
 }
+- (void)updateWindowShape {
+    if (!_row || self.desktop)
+        return;
+    MWWindowShape shape = MWMirrorShape(_row, (self.styleMask & NSWindowStyleMaskFullScreen) != 0);
+    // Both JPEG and HEVC flatten transparent corners. Clip their common
+    // ancestor, without resizing the image or changing the hit-test area.
+    CALayer *layer = self.contentView.layer;
+    if (layer.cornerRadius == shape.radius && self.hasShadow == shape.shadow)
+        return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    layer.cornerRadius = shape.radius;
+    self.hasShadow = shape.shadow;
+    [CATransaction commit];
+    if (shape.shadow)
+        [self invalidateShadow];
+}
 - (BOOL)canBecomeKeyWindow {
     return !MWTransient(_row) || [_row[@"ax"] boolValue];
 }
@@ -266,6 +283,7 @@ static __weak Twin *transitioning;
     _changing = NO;
     if (transitioning == self)
         transitioning = nil;
+    [self updateWindowShape];
     updateMenus();
 }
 - (void)windowDidEnterFullScreen:(NSNotification *)n {
@@ -315,7 +333,7 @@ static __weak Twin *transitioning;
         self.title = row[@"title"];
         return;
     }
-    self.contentView.layer.cornerRadius = [row[@"full"] boolValue] ? 0 : 10;
+    [self updateWindowShape];
     _seen = now();
     self.title = [NSString stringWithFormat:@"融窗 · %@%@", row[@"title"],
                                             [row[@"ax"] boolValue]           ? @""
@@ -360,6 +378,8 @@ static __weak Twin *transitioning;
     if (!_ready) {
         _ready = YES;
         [self applyRow:_row];
+        if (self.hasShadow)
+            [self invalidateShadow];
     }
 }
 - (void)still:(NSData *)image {
@@ -453,9 +473,7 @@ Twin *createTwin(NSDictionary *r) {
     w.movable = NO;
     w.backgroundColor = NSColor.clearColor;
     w.opaque = NO;
-    // Each transparent mirror otherwise needs a separate live shadow mask,
-    // even when only a different window is receiving video.
-    w.hasShadow = NO;
+    w.hasShadow = desktop;
     w.acceptsMouseMovedEvents = YES;
     if (desktop) {
         w.movable = YES;
@@ -468,7 +486,7 @@ Twin *createTwin(NSDictionary *r) {
     [canvas registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
     canvas.imageScaling = desktop ? NSImageScaleProportionallyUpOrDown : NSImageScaleAxesIndependently;
     canvas.wantsLayer = YES;
-    canvas.layer.cornerRadius = desktop ? 0 : 10;
+    canvas.layer.cornerCurve = kCACornerCurveContinuous;
     canvas.layer.masksToBounds = YES;
     w.contentView = canvas;
     [w makeFirstResponder:canvas];

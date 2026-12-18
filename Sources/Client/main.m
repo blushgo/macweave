@@ -220,7 +220,7 @@ static void displayStatus(void) {
         note ?: (connected ? @"在「远程窗口」菜单可切换和还原远程窗口。" : @"请保持本机解锁，远程 Mac 已登录。");
     if (remoteLocked) {
         summary = @"SSH 已连接  ·  正在等待解锁";
-        detail = canViewLogin ? @"点击「查看锁屏」打开远程 Mac 的系统登录界面。\n解锁后会自动恢复窗口和键鼠控制。"
+        detail = canViewLogin ? @"可查看远程 Mac 的系统登录界面，也可在此等待。\n解锁后会自动恢复窗口和键鼠控制。"
                               : @"远端未启用锁屏交互。请在远程 Mac 上解锁。\n解锁后会自动恢复窗口和键鼠控制。";
         hint = @"点击「断开连接」可停止等待。";
     }
@@ -346,6 +346,19 @@ static void stopViewing(void) {
     live = 0;
     lastFrame = 0;
 }
+static BOOL presentLogin(void) {
+    if (!remoteLocked || !canViewLogin || !linkSession || shuttingDown || isLocked())
+        return NO;
+    if (!loginWindow) {
+        loginWindow = [[MWLoginWindow alloc] initWithLink:linkSession target:controller];
+        if (!loginWindow)
+            return NO;
+        loginWindow.delegate = controller;
+    }
+    [loginWindow makeKeyAndOrderFront:nil];
+    [status orderOut:nil];
+    return YES;
+}
 static void awaitUnlock(NSDictionary *packet) {
     remoteLocked = YES;
     canViewLogin = [packet[@"loginView"] isEqual:@YES];
@@ -354,6 +367,9 @@ static void awaitUnlock(NSDictionary *packet) {
     state = @"远程 Mac 已锁屏";
     [linkSession pauseInput];
     stopViewing();
+    // Do not wake the remote display or take focus behind another application.
+    if (NSApp.active && presentLogin())
+        return;
     displayStatus();
     if (NSApp.active)
         [status makeKeyAndOrderFront:nil];
@@ -361,6 +377,7 @@ static void awaitUnlock(NSDictionary *packet) {
         [status orderFront:nil];
 }
 static void disconnect(void) {
+    loginWindow.delegate = nil;
     [loginWindow close];
     loginWindow = nil;
     canViewLogin = NO;
@@ -546,7 +563,7 @@ static void position(void) {
     if (armed)
         syncLanguage(armed);
 }
-@interface Controller : NSObject <NSApplicationDelegate, LinkEvents>
+@interface Controller : NSObject <NSApplicationDelegate, NSWindowDelegate, LinkEvents>
 @end
 @implementation Controller
 - (void)desktop:(id)sender {
@@ -575,11 +592,18 @@ static void position(void) {
     start();
 }
 - (void)viewLogin:(id)sender {
-    if (!remoteLocked || !canViewLogin || !linkSession || isLocked())
+    presentLogin();
+}
+- (void)windowWillClose:(NSNotification *)notification {
+    // Keep the dismissed viewer until disconnect. Activating the app alone
+    // must not re-open a login window the user deliberately closed.
+    if (notification.object != loginWindow || !remoteLocked || shuttingDown || isLocked())
         return;
-    if (!loginWindow)
-        loginWindow = [[MWLoginWindow alloc] initWithLink:linkSession];
-    [loginWindow makeKeyAndOrderFront:nil];
+    displayStatus();
+    if (NSApp.active)
+        [status makeKeyAndOrderFront:nil];
+    else
+        [status orderFront:nil];
 }
 - (void)connect:(id)sender {
     if (!endpoint) {
@@ -645,6 +669,8 @@ static void position(void) {
     updateMenus();
 }
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
+    if (remoteLocked && !loginWindow)
+        presentLogin();
     completeDockSelection();
 }
 - (void)full:(id)sender {
@@ -752,6 +778,8 @@ static void position(void) {
     });
 }
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
+    if (presentLogin())
+        return NO;
     if (!connected) {
         if (!waiting) {
             tries = 0;

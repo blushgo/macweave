@@ -53,7 +53,9 @@ Opening or restoring an app from the remote Dock keeps the full-screen desktop i
 
 With both apps updated, you can connect while the signed-in host is locked, provided it is reachable and authorized. If it locks during a session, the client closes the mirrors and waits. Unlock the host to reconnect and refresh the window list automatically. Choose **断开连接** to cancel. Locking the client disconnects it.
 
-**Lock screen interaction is off by default.** Review [the privacy implications](SECURITY.md#when-the-host-locks). Enable desktop sharing and **允许查看系统锁屏并用键盘解锁** in MacWeave Host, leave exclusions empty, save and reconnect. Choose **查看锁屏** in the client. Verify the remote system prompt, account and keyboard layout before clicking **启用键盘**. Check that a test character appears as a dot and Delete removes it. Stop if there is no feedback. Return submits, Esc stops forwarding, and switching away also disables the keyboard.
+**Lock screen interaction is off by default.** Review [the privacy implications](SECURITY.md#when-the-host-locks). Enable desktop sharing and **允许查看系统锁屏并用键盘解锁** in MacWeave Host, leave exclusions empty, save and reconnect. If the host is already locked or locks during use, the foreground client opens the system lock screen automatically. A background client waits until you switch back. Close the viewer to keep waiting and choose **查看锁屏** to reopen it.
+
+Verify the remote system prompt, account and keyboard layout before clicking **启用键盘**. Check that a test character appears as a dot and Delete removes it. Stop if there is no feedback. Return submits, Esc stops forwarding, and switching away also disables the keyboard. MacWeave never saves or automatically submits your password.
 
 MacWeave uses its existing SSH connection without Apple Screen Sharing. macOS may restrict capture or input. The client can keep waiting if either is unavailable. This feature requires an existing logged-in session and does not cover logout, first login after restart or FileVault preboot.
 
@@ -62,7 +64,9 @@ MacWeave uses its existing SSH connection without Apple Screen Sharing. macOS ma
 - Enable ABC and Simplified Pinyin on both Macs. Update both apps to see the host's compact horizontal Pinyin candidate strip next to the editing window. Use a number key to select a word, or click a candidate and press Space to confirm. Escape cancels composition. Expanded panels and third-party input methods may be unavailable.
 - **Command-comma** opens connection status. **断开连接** disconnects. **Command-Q** quits the client and leaves the host apps running.
 
-The foreground window gets one hardware HEVC stream targeting 60 fps, up to a 5K pixel budget. The client disables extra system shadows on mirrored windows to reduce compositing work. Background windows receive periodic JPEG previews. The client reports frames submitted to the display layer. This measurement cannot establish the physical refresh rate or input latency.
+The foreground window gets one hardware HEVC stream targeting 60 fps, up to a 5K pixel budget. Background windows receive periodic JPEG previews. The client reports frames submitted to the display layer. This measurement cannot establish the physical refresh rate or input latency.
+
+Independent mirrors use local system shadows and the same rounded corners for previews and live video. Full-screen mirrors use square edges without shadows. Custom window shapes and decorations may differ slightly from the original.
 
 The Dock and ⌘Tab can show one entry per eligible remote app, up to 24. Turn this off in the MacWeave menu. Quitting an entry hides it for the session and leaves the remote app running.
 
