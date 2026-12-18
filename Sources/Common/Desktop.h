@@ -8,6 +8,13 @@ static const uint32_t MWDesktopID = UINT32_MAX;
 static NSString *const MWShareDesktop = @"SharePrimaryDisplay";
 typedef NS_ENUM(int, MWViewMode) { MWViewOff, MWViewPreview, MWViewLive };
 
+// A rebuilt protected-process filter can stop a stream without changing
+// display geometry. Only reselect after the host echoes our exact serial.
+static inline BOOL MWDesktopNeedsRefresh(NSDictionary *info, MWViewMode requested, uint32_t serial) {
+    return requested != MWViewOff && serial && [info[@"token"] isEqual:@(serial)] &&
+           [info[@"mode"] isEqual:@(MWViewOff)];
+}
+
 static inline BOOL MWDesktopSelection(NSDictionary *d, uint32_t current, uint32_t display, NSArray *rect) {
     NSNumber *token = d[@"token"];
     return display && [d[@"display"] isEqual:@(display)] && [d[@"rect"] isEqual:rect] &&

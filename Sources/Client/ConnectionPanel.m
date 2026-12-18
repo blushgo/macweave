@@ -1,4 +1,5 @@
 #import "ConnectionPanel.h"
+#import "Dock.h"
 
 @implementation MWConnectionPanel {
     NSTextField *headline, *countLabel, *detail, *hint;
@@ -83,22 +84,26 @@
     editor.informativeText = @"使用已配对的 SSH 账号。连接后会显示远程 Mac 的所有可共享窗口，并允许操作这些窗口。";
     [editor addButtonWithTitle:@"保存并连接"];
     [editor addButtonWithTitle:@"取消"];
-    NSView *form = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 320, 127)];
+    NSView *form = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 320, 157)];
     NSArray *names = @[ @"远程用户名", @"本机 IPv4", @"远程 IPv4" ];
     NSArray *values = @[ current.user ?: @"", current.source ?: @"", current.address ?: @"" ];
     NSArray *examples = @[ @"remoteuser", @"192.0.2.1", @"192.0.2.2" ];
     NSMutableArray<NSTextField *> *fields = [NSMutableArray array];
     for (int i = 0; i < 3; i++) {
         NSTextField *label = [NSTextField labelWithString:names[i]];
-        label.frame = NSMakeRect(1, 101 - 33 * i, 93, 22);
+        label.frame = NSMakeRect(1, 131 - 33 * i, 93, 22);
         [form addSubview:label];
         NSTextField *field = [NSTextField textFieldWithString:values[i]];
-        field.frame = NSMakeRect(98, 101 - 33 * i, 219, 24);
+        field.frame = NSMakeRect(98, 131 - 33 * i, 219, 24);
         field.placeholderString = examples[i];
         field.accessibilityLabel = names[i];
         [form addSubview:field];
         [fields addObject:field];
     }
+    NSButton *dock = [NSButton checkboxWithTitle:@"在程序坞和 ⌘Tab 中显示远程应用" target:nil action:NULL];
+    dock.frame = NSMakeRect(1, 31, 318, 24);
+    dock.state = MWDockEnabled() ? NSControlStateValueOn : NSControlStateValueOff;
+    [form addSubview:dock];
     NSTextField *warning = [NSTextField labelWithString:@""];
     warning.frame = NSMakeRect(1, 0, 318, 24);
     warning.textColor = NSColor.systemRedColor;
@@ -116,8 +121,10 @@
             warning.stringValue = @"请填写有效的用户名和两个不同的 IPv4 地址。";
             continue;
         }
-        if ([endpoint writeToURL:MWEndpoint.settingsURL error:nil])
+        if ([endpoint writeToURL:MWEndpoint.settingsURL error:nil]) {
+            MWSetDockEnabled(dock.state == NSControlStateValueOn);
             return endpoint;
+        }
         warning.stringValue = @"无法保存设置，请检查本机目录权限。";
     }
     return nil;

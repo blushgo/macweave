@@ -1,5 +1,6 @@
 #pragma once
 #import "Link.h"
+#import "WindowRelations.h"
 @interface Twin : NSWindow <NSWindowDelegate>
 @property(copy) NSDictionary *row;
 @property(readonly) BOOL desktop;
@@ -16,6 +17,7 @@
 @end
 Twin *createTwin(NSDictionary *r);
 Twin *keyTwin(void);
+void syncChildWindows(NSDictionary<NSNumber *, Twin *> *twins);
 void installKeys(void);
 void focusWindow(Twin *w, BOOL restore);
 BOOL command(Twin *w, NSString *op, NSDictionary *data);

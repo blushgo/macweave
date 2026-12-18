@@ -53,7 +53,7 @@ void updateDesktopMode(void) {
         restoring = nil;
     BOOL active = NSApp.active && !restoring && (opening || (window.keyWindow && !window.miniaturized));
     MWViewMode next = !window ? MWViewOff : active ? MWViewLive : MWViewPreview;
-    if (requested == next)
+    if (requested == next && !MWDesktopNeedsRefresh(source, requested, serial))
         return;
     requested = next;
     [channel post:@{@"op" : @"view", @"display" : source[@"display"], @"rect" : source[@"rect"],

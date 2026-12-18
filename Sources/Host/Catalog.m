@@ -1,7 +1,9 @@
 #import "Catalog.h"
 #import "DesktopSource.h"
 #import "Access.h"
+#import "WindowDiscovery.h"
 #import "Capture.h"
+#import "PreviewPolicy.h"
 #import <dlfcn.h>
 
 // AXWindows can omit every window on other Spaces. Query membership without
@@ -44,7 +46,7 @@ static NSDictionary *catalog(SCShareableContent *c) {
     NSMutableDictionary *map = [NSMutableDictionary dictionary], *owners = [NSMutableDictionary dictionary],
                         *refs = [NSMutableDictionary dictionary];
     NSMutableOrderedSet *ids = [NSMutableOrderedSet orderedSet];
-    NSMutableDictionary *parents = [NSMutableDictionary dictionary];
+    NSMutableDictionary *parents = [NSMutableDictionary dictionary], *kinds = [NSMutableDictionary dictionary];
     for (SCWindow *w in c.windows) {
         pid_t p = w.owningApplication.processID;
         if (p <= 1 || p == getpid() || w.windowID == MWDesktopID || !goodRect(w.frame))
@@ -61,35 +63,9 @@ static NSDictionary *catalog(SCShareableContent *c) {
     for (NSRunningApplication *a in owners.allValues) {
         pid_t p = a.processIdentifier;
         id app = appRef(p);
-        if (current == p) {
-            id f = av(app, @"AXFocusedWindow");
-            focus = wid(sheet(f) ?: f);
-        }
-        NSMutableArray *all = [NSMutableArray arrayWithArray:av(app, @"AXWindows") ?: @[]];
-        for (NSString *attr in @[ @"AXFocusedWindow", @"AXMainWindow" ]) {
-            id main = av(app, attr);
-            if (main && ![all containsObject:main])
-                [all addObject:main];
-        }
-        for (id w in all) {
-            unsigned key = wid(w);
-            if (!key)
-                continue;
-            NSString *sub = av(w, @"AXSubrole");
-            if (![@[ @"AXStandardWindow", @"AXDialog", @"AXSystemDialog", @"AXFloatingWindow" ]
-                    containsObject:sub ?: @""] &&
-                !isRole(w, @"AXSheet"))
-                continue;
-            refs[@(key)] = w;
-            if (!map[@(key)] && ([av(w, @"AXMinimized") boolValue] || a.hidden))
-                [ids addObject:@(key)];
-            id modal = sheet(w);
-            unsigned child = wid(modal);
-            if (child && key != child) {
-                refs[@(child)] = modal;
-                parents[@(child)] = @(key);
-            }
-        }
+        if (current == p && !IsSecureEventInputEnabled())
+            focus = wid(focusedWindow(app, p));
+        collectAXWindows(p, a.hidden, app, map, ids, refs, parents, kinds);
     }
     NSMutableSet *visibleSpaces = [NSMutableSet set], *fullSpaces = [NSMutableSet set];
     for (NSDictionary *d in spacesFor(nil)) {
@@ -126,8 +102,11 @@ static NSDictionary *catalog(SCShareableContent *c) {
                     (!w.isOnScreen && !remoteSpace) || w.frame.size.width < 80 || w.frame.size.height < 60))
             continue;
         // Suppress auxiliary off-space WindowServer surfaces, keep AX-backed Spaces.
-        if (w && !w.isOnScreen && [av(ax, @"AXSubrole") isEqual:@"AXFloatingWindow"])
+        NSString *kind = kinds[k];
+        if (w && !w.isOnScreen && (kind.length || [av(ax, @"AXSubrole") isEqual:@"AXFloatingWindow"]))
             continue;
+        if (!MWCanControlTransient(kind, p, k.unsignedIntValue, current, focus))
+            [refs removeObjectForKey:k];
         CGRect r = w ? w.frame : box(ax);
         if (!goodRect(r) || (!parents[k] && (r.size.width < 50 || r.size.height < 32)))
             continue;
@@ -137,7 +116,9 @@ static NSDictionary *catalog(SCShareableContent *c) {
         BOOL full = [av(ax, @"AXFullScreen") boolValue], mini = [av(ax, @"AXMinimized") boolValue];
         if (fullSpace && r.size.width >= d.frame.size.width * .94 && r.size.height >= d.frame.size.height * .9)
             full = YES;
-        if (p == current && k.unsignedIntValue == focus && !mini && !a.hidden)
+        if (kind.length)
+            full = NO;
+        if (refs[k] && p == current && k.unsignedIntValue == focus && !mini && !a.hidden)
             front = focus;
         NSString *name = a.localizedName ?: @"远程应用";
         NSString *title = w.title ?: av(ax, @"AXTitle");
@@ -149,28 +130,43 @@ static NSDictionary *catalog(SCShareableContent *c) {
             @"id" : k,
             @"pid" : @(p),
             @"app" : name,
+            @"bundle" : a.bundleIdentifier ?: @"",
             @"title" : title,
             @"display" : @(d.displayID),
             @"rect" : shape(CGRectOffset(r, -d.frame.origin.x, -d.frame.origin.y)),
             @"full" : @(full),
             @"mini" : @(mini),
             @"hidden" : @(a.hidden),
-            @"ax" : @(ax != nil),
-            @"otherSpace" : @(remoteSpace),
-            @"lights" : ax && !full ? lights(ax) : @{},
+            @"ax" : @(refs[k] != nil),
+            @"kind" : kind ?: @"",
+            @"otherSpace" : @(remoteSpace && !kind.length),
+            @"lights" : ax && !full && !kind.length ? lights(ax) : @{},
             @"parent" : parents[k] ?: @0
         }];
     }
     return @{@"rows" : rows, @"front" : @(front), @"windows" : map, @"refs" : refs, @"content" : c};
 }
 static BOOL scanning, reading;
-static NSDictionary *windows, *refs, *byID;
+static NSDictionary<NSNumber *, SCWindow *> *windows;
+static NSDictionary *refs, *byID;
 static NSArray *previews;
 static uint32_t sequence;
 static unsigned previewIndex;
 static NSMutableDictionary<NSNumber *, NSNumber *> *refreshed;
 static NSNumber *currentID;
+static NSNumber *warmID, *warmPID, *previousID;
+static double warmUntil, busyUntil;
+static unsigned observedDrops;
 static VideoLane *lane;
+static NSNumber *audioID, *audioPID;
+static void stopAudio(void) {
+    if (!lane.audioToken)
+        return;
+    [lane stop];
+    notifyClient(@{@"event" : @"audioStopped", @"token" : lane.audioToken});
+    lane.audioToken = nil;
+    audioID = audioPID = nil;
+}
 static MWDesktopSource *desktop;
 static double lastMenu;
 static NSArray *previous;
@@ -203,20 +199,29 @@ static void update(NSDictionary *result) {
     }
     byID = indexed;
     if (![currentID isEqual:f]) {
-        // A desktop click can move keyboard focus before key-up arrives.
+        // A focus change can precede key-up, even within the same process.
         // Release keys to their original owners without cancelling the drag.
-        if (desktop.mode == MWViewLive)
-            releaseHeldKeys();
+        releaseHeldKeys();
+        previousID = currentID;
         currentID = f;
         previous = nil;
         lastMenu = 0;
     }
     if (![keys containsObject:f])
         f = keys.firstObject ?: @0;
+    if (lane.audioToken && (![audioID isEqual:f] || ![audioID isEqual:currentID] ||
+                            ![audioPID isEqual:byID[f][@"pid"]] || ![byID[f][@"ax"] boolValue] ||
+                            windows[f].owningApplication.processID != audioPID.intValue ||
+                            !targetFocused(audioPID.intValue, f.unsignedIntValue)))
+        stopAudio();
     [desktop update:result[@"content"] lane:lane];
     if (desktop.mode != MWViewLive)
         [lane follow:windows[f] scale:2];
     NSDictionary *stats = lane.stats;
+    unsigned drops = [stats[@"dropped"] unsignedIntValue];
+    if (drops > observedDrops)
+        busyUntil = now() + .8;
+    observedDrops = drops;
     if ([stats[@"id"] isEqual:f] && [stats[@"encoded"] unsignedIntValue] > 0 &&
         (sequence % 10 || [stats[@"encoded"] unsignedIntValue] > 1))
         [keys removeObject:f];
@@ -279,19 +284,30 @@ void startCatalog(void) {
     repeat(.12, ^{
         if (!lane || !previews.count || isLocked())
             return;
-        if (congested())
+        if (congested()) {
+            busyUntil = now() + .8;
             return;
-        // Initial fill first, then spread background work over the next few seconds.
-        double age = MAX(.55, previews.count * .3);
+        }
+        BOOL busy = now() < busyUntil;
+        if (warmID && now() < warmUntil && !busy && [previews containsObject:warmID] &&
+            [byID[warmID][@"pid"] isEqual:warmPID] && ![warmID isEqual:lane.stats[@"id"]]) {
+            BOOL full = [byID[warmID][@"full"] boolValue];
+            if (now() - [refreshed[warmID] doubleValue] >= MWPreviewPeriod(NO, full, YES, 0) &&
+                sendPreview(windows[warmID], sequence, full || [warmID isEqual:previousID])) {
+                refreshed[warmID] = @(now());
+                return;
+            }
+        }
+        // Cold previews still get time between updates of the visible surface.
         for (unsigned n = 0; n < previews.count; n++) {
             NSNumber *key = previews[previewIndex++ % previews.count];
+            BOOL full = [byID[key][@"full"] boolValue];
+            double age = MWPreviewPeriod(busy, full, NO, (unsigned)previews.count);
             if (refreshed[key] && now() - [refreshed[key] doubleValue] < age)
                 continue;
             SCWindow *w = windows[key];
-            if (w) {
+            if (w && sendPreview(w, sequence, full || [key isEqual:previousID]))
                 refreshed[key] = @(now());
-                sendPreview(w, sequence);
-            }
             break;
         }
     });
@@ -309,16 +325,34 @@ void request(NSDictionary *d) {
         return;
     }
     if ([t isEqual:@"release"]) {
+        stopAudio();
         releaseInput();
         return;
     }
+    if ([t isEqual:@"mute"]) {
+        stopAudio();
+        scan();
+        return;
+    }
     if ([t isEqual:@"view"]) {
+        if ([d[@"mode"] isEqual:@(MWViewLive)])
+            stopAudio();
         [desktop select:d lane:lane];
         scan();
         return;
     }
     if ([t isEqual:@"desktopInput"]) {
         [desktop input:d focused:currentID row:byID[currentID] window:refs[currentID]];
+        return;
+    }
+    if ([t isEqual:@"preheat"]) {
+        NSNumber *key = d[@"id"];
+        if ([key isKindOfClass:NSNumber.class] && [byID[key][@"pid"] isEqual:d[@"pid"]] &&
+            [previews containsObject:key]) {
+            warmID = key;
+            warmPID = d[@"pid"];
+            warmUntil = now() + .85;
+        }
         return;
     }
     if (desktop.mode == MWViewLive)
@@ -329,9 +363,30 @@ void request(NSDictionary *d) {
     NSDictionary *r = byID[k];
     if (!r || ![d[@"pid"] isEqual:r[@"pid"]])
         return;
+    if ([t isEqual:@"appAudio"]) {
+        NSString *token = d[@"token"];
+        if (![token isKindOfClass:NSString.class] || ![[NSUUID alloc] initWithUUIDString:token])
+            return;
+        stopAudio();
+        if (!MWAudioAllowed || ![k isEqual:currentID] || ![r[@"ax"] boolValue] ||
+            [r[@"parent"] unsignedIntValue] || [r[@"kind"] length] || !refs[k] ||
+            !targetFocused([r[@"pid"] intValue], k.unsignedIntValue)) {
+            notifyClient(@{@"event" : @"audioStopped", @"token" : token});
+            return;
+        }
+        [lane stop];
+        lane.audioToken = token;
+        audioID = k;
+        audioPID = r[@"pid"];
+        scan();
+        return;
+    }
     NSString *status = @"invalid";
     @try {
-        if (!refs[k] && [r[@"otherSpace"] boolValue] && [t isEqual:@"activate"]) {
+        if (MWTransient(r) && (!refs[k] || [t isEqual:@"activate"] || [t isEqual:@"restore"] ||
+                               [t isEqual:@"place"] || [t isEqual:@"full"] || [t isEqual:@"button"])) {
+            status = @"modal";
+        } else if (!refs[k] && [r[@"otherSpace"] boolValue] && [t isEqual:@"activate"]) {
             NSRunningApplication *app =
                 [NSRunningApplication runningApplicationWithProcessIdentifier:[r[@"pid"] intValue]];
             if (eligible(app) && !isLocked()) {

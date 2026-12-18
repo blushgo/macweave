@@ -1,4 +1,6 @@
 #import "VideoSize.h"
+#import "PreviewPolicy.h"
+#import "AppAudio.h"
 #import "Desktop.h"
 #import "Capture.h"
 #import <VideoToolbox/VideoToolbox.h>
@@ -13,6 +15,8 @@
     int64_t lastPTS;
 }
 @property(strong) SCStream *sc;
+@property(copy) NSString *audioToken;
+@property pid_t audioOwner;
 @property uint32_t wid, epoch;
 @property int width, height;
 @property double started;
@@ -92,7 +96,12 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
     c.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
     c.showsCursor = NO;
     c.queueDepth = 4;
-    c.capturesAudio = NO;
+    c.capturesAudio = _audioToken != nil;
+    if (c.capturesAudio) {
+        c.sampleRate = MWAudioRate;
+        c.channelCount = 2;
+        c.excludesCurrentProcessAudio = YES;
+    }
     c.shouldBeOpaque = YES;
     c.minimumFrameInterval = CMTimeMake(1, 60);
     c.scalesToFit = YES;
@@ -103,6 +112,8 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
     NSError *e = nil;
     if (![_sc addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:queue error:&e])
         return NO;
+    if (_audioToken && ![_sc addStreamOutput:self type:SCStreamOutputTypeAudio sampleHandlerQueue:queue error:&e])
+        return NO;
     [_sc startCaptureWithCompletionHandler:^(NSError *err) {
         if (err)
             self->stale = YES;
@@ -112,8 +123,37 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
 - (void)stream:(SCStream *)s didStopWithError:(NSError *)error {
     stale = YES;
 }
+- (void)sendAudio:(CMSampleBufferRef)sample {
+    if (!_audioToken || _wid == MWDesktopID || stale || congested() || isLocked() ||
+        NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != _audioOwner)
+        return;
+    CMItemCount count = CMSampleBufferGetNumSamples(sample);
+    CMFormatDescriptionRef desc = CMSampleBufferGetFormatDescription(sample);
+    if (!desc || CMFormatDescriptionGetMediaType(desc) != kCMMediaType_Audio ||
+        count < 1 || count > MWAudioMaxFrames || !CMSampleBufferDataIsReady(sample))
+        return;
+    const AudioStreamBasicDescription *fmt = CMAudioFormatDescriptionGetStreamBasicDescription(desc);
+    if (!fmt || fmt->mFormatID != kAudioFormatLinearPCM || !(fmt->mFormatFlags & kAudioFormatFlagIsFloat) ||
+        fmt->mBitsPerChannel != 32 || fmt->mSampleRate != MWAudioRate || fmt->mChannelsPerFrame != 2)
+        return;
+    AVAudioFormat *format = [[AVAudioFormat alloc] initWithStreamDescription:fmt];
+    if (!format)
+        return;
+    AVAudioPCMBuffer *buf = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:(unsigned)count];
+    buf.frameLength = (unsigned)count;
+    if (!buf || CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, 0, (int)count, buf.mutableAudioBufferList))
+        return;
+    NSData *pcm = MWPCM16(buf);
+    if (pcm && !stale)
+        notifyClient(@{@"event" : @"appAudio", @"id" : @(_wid), @"token" : _audioToken,
+                       @"pcm" : [pcm base64EncodedStringWithOptions:0]});
+}
 - (void)stream:(SCStream *)s didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
     @autoreleasepool {
+        if (type == SCStreamOutputTypeAudio && s == _sc) {
+            [self sendAudio:sample];
+            return;
+        }
         if (type != SCStreamOutputTypeScreen || stale || !encoder || s != _sc || (_wid == MWDesktopID && isLocked()))
             return;
         NSArray *meta = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, NO);
@@ -205,6 +245,10 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
     v.width = width;
     v.height = height;
     v.wid = num;
+    if (w && num != MWDesktopID) {
+        v.audioToken = _audioToken;
+        v.audioOwner = w.owningApplication.processID;
+    }
     v.epoch = ++_epoch;
     if (!filter)
         filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:w];
@@ -232,9 +276,9 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
 }
 @end
 static atomic_int screenshots;
-static void preview(SCContentFilter *f, uint32_t num, CGSize size, uint32_t epoch) {
+static BOOL preview(SCContentFilter *f, uint32_t num, CGSize size, uint32_t epoch) {
     if (screenshots >= 2 || congested() || isLocked())
-        return;
+        return NO;
     SCStreamConfiguration *cfg = [SCStreamConfiguration new];
     cfg.width = size.width;
     cfg.height = size.height;
@@ -264,11 +308,11 @@ static void preview(SCContentFilter *f, uint32_t num, CGSize size, uint32_t epoc
                      atomic_fetch_sub(&screenshots, 1);
                  }
              }];
+    return YES;
 }
-void sendPreview(SCWindow *w, uint32_t epoch) {
-    double scale = MIN(2.0, MIN(2560.0 / w.frame.size.width, 1600.0 / w.frame.size.height));
-    CGSize size = CGSizeMake(MAX(32, round(w.frame.size.width * scale)), MAX(32, round(w.frame.size.height * scale)));
-    preview([[SCContentFilter alloc] initWithDesktopIndependentWindow:w], w.windowID, size, epoch);
+BOOL sendPreview(SCWindow *w, uint32_t epoch, BOOL highResolution) {
+    return preview([[SCContentFilter alloc] initWithDesktopIndependentWindow:w], w.windowID,
+                   MWPreviewSize(w.frame.size, highResolution), epoch);
 }
 void sendDesktopPreview(SCContentFilter *filter, CGSize size, uint32_t token) {
     preview(filter, MWDesktopID, size, token);

@@ -21,6 +21,12 @@ static void testRouting(void) {
     assert(!MWDesktopRoute(MWViewLive, 5, 8, request));
     assert(!MWDesktopRoute(MWViewLive, 6, 9, request));
     assert(MWDesktopRoute(MWViewLive, 5, 9, request));
+    NSDictionary *rebuilt = @{@"mode" : @(MWViewOff), @"token" : @5};
+    assert(MWDesktopNeedsRefresh(rebuilt, MWViewLive, 5));
+    assert(MWDesktopNeedsRefresh(rebuilt, MWViewPreview, 5));
+    assert(!MWDesktopNeedsRefresh(rebuilt, MWViewOff, 5));
+    assert(!MWDesktopNeedsRefresh(rebuilt, MWViewLive, 6));
+    assert(!MWDesktopNeedsRefresh(request, MWViewLive, 5));
     MWHeader h = {.magic = MWMagic, .kind = MWPreview, .count = 4, .wid = MWDesktopID, .epoch = 1};
     assert(validHeader(h));
 }

@@ -34,8 +34,10 @@ static void key(pid_t p, int code, BOOL down, uint64_t flags, BOOL repeatKey) {
     CFRelease(e);
 }
 void releaseHeldKeys(void) {
-    for (NSNumber *n in held)
-        key(held[n].intValue, n.intValue, NO, 0, NO);
+    for (NSNumber *n in held) {
+        pid_t owner = (pid_t)(held[n].unsignedLongLongValue >> 32);
+        key(owner, n.intValue, NO, 0, NO);
+    }
     [held removeAllObjects];
 }
 void releaseInput(void) {
@@ -60,7 +62,8 @@ static BOOL sameHit(pid_t p, unsigned i, CGPoint g) {
     pid_t actual = 0;
     AXUIElementGetPid(element, &actual);
     id e = CFBridgingRelease(element);
-    return p == actual && (wid(av(e, @"AXWindow")) == i || wid(e) == i);
+    unsigned hit = wid(e);
+    return p == actual && (hit ? hit : wid(av(e, @"AXWindow"))) == i;
 }
 static NSString *input(NSDictionary *d, id w, pid_t p, unsigned i) {
     NSString *t = d[@"op"];
@@ -85,10 +88,11 @@ static NSString *input(NSDictionary *d, id w, pid_t p, unsigned i) {
         if (!held)
             held = [NSMutableDictionary dictionary];
         BOOL down = [d[@"down"] boolValue];
-        if (!down && ![held[@(keyCode)] isEqual:@(p)])
+        NSNumber *owner = MWKeyOwner(p, i);
+        if (!MWKeyTransition(held[@(keyCode)], owner, down, [d[@"repeat"] boolValue]))
             return @"stale";
         if (down)
-            held[@(keyCode)] = @(p);
+            held[@(keyCode)] = owner;
         else
             [held removeObjectForKey:@(keyCode)];
         uint64_t flags = [d[@"flags"] unsignedLongLongValue];
@@ -152,7 +156,7 @@ NSString *operate(NSDictionary *d, id w) {
     NSString *t = d[@"op"];
     pid_t p = [d[@"pid"] intValue];
     unsigned i = [d[@"id"] unsignedIntValue];
-    if (!w || wid(w) != i || isLocked() || !AXIsProcessTrusted())
+    if (!i || !axOwned(w, p) || wid(w) != i || isLocked() || !AXIsProcessTrusted() || IsSecureEventInputEnabled())
         return @"missing";
     if ([t isEqual:@"activate"] || [t isEqual:@"restore"]) {
         if ([t isEqual:@"restore"] && [av(w, @"AXMinimized") boolValue])
