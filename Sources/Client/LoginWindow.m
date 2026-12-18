@@ -39,7 +39,7 @@ static NSImage *loginImage(id encoded) {
     double requested, fresh, nextRequest;
     BOOL armed;
 }
-- (instancetype)initWithLink:(Link *)link {
+- (instancetype)initWithLink:(Link *)link target:(id)target {
     self = [super initWithContentRect:NSMakeRect(0, 0, 1024, 640)
                             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
                               backing:NSBackingStoreBuffered defer:NO];
@@ -51,7 +51,8 @@ static NSImage *loginImage(id encoded) {
     self.restorable = NO;
     self.tabbingMode = NSWindowTabbingModeDisallowed;
     self.sharingType = NSWindowSharingNone;
-    self.contentMinSize = NSMakeSize(730, 420);
+    self.contentMinSize = NSMakeSize(780, 420);
+    self.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace;
     screenImage = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 64, 1024, 576)];
     screenImage.imageScaling = NSImageScaleProportionallyUpOrDown;
     screenImage.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -59,9 +60,13 @@ static NSImage *loginImage(id encoded) {
     screenImage.layer.backgroundColor = NSColor.blackColor.CGColor;
     [self.contentView addSubview:screenImage];
     hint = [NSTextField wrappingLabelWithString:@"正在请求远程 Mac 的锁屏画面…"];
-    hint.frame = NSMakeRect(18, 9, 842, 40);
+    hint.frame = NSMakeRect(18, 9, 706, 40);
     hint.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
     [self.contentView addSubview:hint];
+    NSButton *disconnect = [NSButton buttonWithTitle:@"断开连接" target:target action:@selector(stop:)];
+    disconnect.frame = NSMakeRect(732, 15, 130, 34);
+    disconnect.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    [self.contentView addSubview:disconnect];
     keyboard = [NSButton buttonWithTitle:@"启用键盘" target:self action:@selector(toggle:)];
     keyboard.frame = NSMakeRect(867, 15, 140, 34);
     keyboard.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;

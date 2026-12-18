@@ -12,7 +12,7 @@
 
 ## 锁屏交互
 
-默认只等待。远端明确开启锁屏交互和主屏共享、排除列表为空时，已认证的客户端可请求系统登录进程的画面，可能包含账户名称、头像和锁屏提示。开启查看会尝试唤醒显示器。应用不提供本地密码框，不保存或自动填充密码。系统负责认证。
+默认只等待。远端明确开启锁屏交互和主屏共享、排除列表为空时，已认证的客户端会在前台自动请求系统登录进程的画面。这会尝试唤醒显示器，并可能在本机显示远端账户名称、头像和锁屏提示。后台客户端会等到切回前台再请求。键盘转发仍需本人单独启用。应用不提供本地密码框，不保存或自动填充密码。系统负责认证。
 
 **信任两台设备和 SSH 账户之后再启用。** 物理键码和修饰键会经 SSH 传输，两端软件都能接触这些敏感数据。客户端的「启用键盘」是本机防误触措施，不能限制自行实现协议的客户端。请核对真实登录界面，避免在共享、录屏或不可信环境下输入。切走窗口、画面超时或提交后需重新启用键盘。关闭窗口后恢复等待，彻底停止会话请断开。可在 Host 取消勾选锁屏交互并重连。
 
@@ -56,7 +56,7 @@ The session includes pixels, window titles, geometry, menus, focus, pointer and 
 
 An authenticated viewer can wait while the host is locked. Sharing pauses on lock and resumes automatically after unlock. Disconnect or quit the viewer to prevent automatic resumption.
 
-Lock screen viewing and keyboard control require a separate host opt-in, desktop sharing and an empty exclusions list. A connected client can request images of the login process, including account information and lock messages. This can wake the display. Authentication remains with macOS. MacWeave does not store or autofill passwords.
+Lock screen viewing and keyboard control require a separate host opt-in, desktop sharing and an empty exclusions list. With those settings, the connected client automatically requests images of the login process when in the foreground. This can wake the display and show account information and lock messages. Background clients wait until activated. Keyboard forwarding still requires a separate action. Authentication remains with macOS. MacWeave does not store or autofill passwords.
 
 Trust both Macs and the SSH account before enabling this option. Physical keys and modifiers travel over SSH and both endpoints handle sensitive input. The viewer's keyboard button prevents accidental input in that viewer only. A different client could request the same capability. Check the real system prompt and stop if feedback is missing. Focus loss, stale frames and submission disarm the keyboard. Close the window to wait, or disconnect to end the session. Disable the option on the host and reconnect to revoke it.
 
