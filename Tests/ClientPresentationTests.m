@@ -1,5 +1,5 @@
-// Exercise the real controller without creating AppKit windows, opening SSH
-// or touching the user's configured endpoint.
+// Exercise the real controller without opening SSH or using a saved endpoint.
+// Only the opt-in AppKit case creates windows, with synthetic contents.
 #import "Preferences.h"
 #import "Windows.h"
 #import "LoginWindow.h"
@@ -28,10 +28,13 @@ static NSMutableArray *syncChanges;
 static int presentations, dismissals, prepared, handoffs;
 
 @interface TestLink : Link
+@property(nonatomic, copy) NSDictionary *selection;
 @end
 @implementation TestLink
 - (NSString *)unlockBinding { return @"synthetic"; }
 - (void)post:(NSDictionary *)message {
+    if ([message[@"op"] isEqual:@"view"])
+        self.selection = message;
     if ([message[@"op"] isEqual:@"syncWindows"])
         [syncChanges addObject:message[@"enabled"]];
     if ([message[@"op"] isEqual:@"unlockHandoff"])
@@ -50,6 +53,7 @@ static int presentations, dismissals, prepared, handoffs;
 @end
 @implementation TestApplication
 - (void)activateIgnoringOtherApps:(BOOL)activate {}
+- (NSWindow *)modalWindow { return nil; }
 - (BOOL)isActive {
     return active;
 }
@@ -281,6 +285,68 @@ static void homeNavigation(void) {
     endpoint = nil;
     assert(homeMode() == MWNeedsEndpoint);
 }
+static void backgroundDesktop(void) {
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    assert(!NSApp.active);
+    active = syncWindows = NO;
+    connected = YES;
+    endpoint = [[MWEndpoint alloc] initWithUser:@"studio" source:@"192.0.2.1" address:@"192.0.2.2"];
+    status = [[MWConnectionPanel alloc] initWithTarget:controller];
+    TestLink *stub = [TestLink new];
+    linkSession = stub;
+    NSDictionary *catalog = @{@"event":@"list", @"seq":@1, @"syncWindows":@NO,
+                               @"desktop":@{@"display":@1, @"rect":@[@0, @0, @2560, @1440]}};
+    [controller receive:catalog];
+    if (MWPreference(MWManualDesktop)) {
+        assert(homeMode() == MWDesktopClosed && !stub.selection);
+        [controller connect:nil];
+    }
+    Twin *first = desktopWindow();
+    NSDictionary *request = stub.selection;
+    uint32_t token = [request[@"token"] unsignedIntValue];
+    assert(first.desktop && token && [request[@"mode"] intValue] == MWViewPreview);
+    displayStatus();
+    NSButton *action = [status valueForKey:@"primary"];
+    assert(homeMode() == MWDesktopStarting && !action.enabled);
+
+    NSBitmapImageRep *image = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:32 pixelsHigh:18
+        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+        bytesPerRow:0 bitsPerPixel:0];
+    memset(image.bitmapData, 255, image.bytesPerRow * image.pixelsHigh);
+    NSData *preview = [image representationUsingType:NSBitmapImageFileTypeJPEG properties:@{}];
+    MWHeader h = {.kind=MWPreview, .wid=MWDesktopID, .epoch=token + 1};
+    [controller preview:preview header:h];
+    position();
+    assert(!first.ready && !first.visible && homeMode() == MWDesktopStarting);
+    h.epoch = token;
+    [controller preview:preview header:h];
+    position();
+    assert(first.ready && first.visible && homeMode() == MWDesktopOpen);
+    assert(action.enabled && [action.title isEqual:@"返回桌面"]);
+    assert(!first.keyWindow && !NSApp.active && !first.changing && !desktopLive());
+    assert(!(first.styleMask & NSWindowStyleMaskFullScreen) && !desktopNeedsForeground());
+    assert(!desktopReadyForInput(nil) && stub.selection == request);
+    [controller receive:catalog];
+    position();
+    assert(first == desktopWindow() && !first.keyWindow && stub.selection == request);
+    [first close];
+    assert(homeMode() == MWDesktopClosed && [stub.selection[@"mode"] intValue] == MWViewOff);
+    [controller receive:catalog];
+    [controller preview:preview header:h];
+    position();
+    assert(!desktopWindow() && connected && linkSession == stub);
+    [controller connect:nil];
+    [controller preview:preview header:h];
+    position();
+    assert(desktopWindow() != first && !desktopWindow().ready && !desktopWindow().visible);
+    disconnect();
+    assert(!desktopWindow() && !linkSession);
+    [status close];
+    status = nil;
+    puts("OK: background desktop first frame, home action, no focus or input, close and stale previews.");
+}
+
 static void windows(void) {
     MWWindowShape normal = MWMirrorShape(@{}, NO);
     assert(normal.shadow && normal.radius > 0);
@@ -300,6 +366,8 @@ int main(void) {
         windowSync();
         homeNavigation();
         windows();
+        if ([NSUserDefaults.standardUserDefaults boolForKey:@"TestDesktopAppKit"])
+            backgroundDesktop();
         puts("OK: lock viewer, recovery, desktop-only focus, window sync and mirror shape transitions.");
     }
 }

@@ -702,7 +702,14 @@ static void hintVisibleWindow(void) {
 // Opening AppKit windows on an adjacent Space during a fullscreen transition
 // can bring the desktop forward. Let the initial window set settle first.
 static void position(void) {
-    if (!connected || !NSApp.active || applying || menuDepth || preferences.keyWindow || NSApp.modalWindow)
+    if (!connected || applying || menuDepth)
+        return;
+    if (!NSApp.active) {
+        if (stageBackgroundDesktop())
+            displayStatus();
+        return;
+    }
+    if (preferences.keyWindow || NSApp.modalWindow)
         return;
     syncChildWindows(twins);
     Twin *w = twins[front];
@@ -712,7 +719,7 @@ static void position(void) {
             ready = NO;
             break;
         }
-    if (desktopPending()) {
+    if (desktopNeedsForeground()) {
         if (!desktopWindow().ready)
             return;
         if (!started && !ready && now() - desktopWindow().seen < MIN(2., .32 + .16 * twins.count))

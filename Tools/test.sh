@@ -35,6 +35,10 @@ xcrun clang "${flags[@]}" "${libs[@]}" -framework Carbon -framework ApplicationS
   -framework CoreMedia -framework CoreVideo -framework ImageIO -framework VideoToolbox -framework Security \
   Tests/ClientPresentationTests.m "${client[@]}" -o build/ClientPresentationTests
 build/ClientPresentationTests
+if [[ "${MW_TEST_APPKIT:-0}" == 1 ]]; then
+  build/ClientPresentationTests -TestDesktopAppKit YES -DesktopStartsWindowed NO -OpenDesktopManually NO
+  build/ClientPresentationTests -TestDesktopAppKit YES -DesktopStartsWindowed YES -OpenDesktopManually YES
+fi
 xcrun clang "${flags[@]}" "${libs[@]}" -framework Security Tests/AutoUnlockTests.m Sources/Client/AutoUnlock.m \
   -o build/AutoUnlockTests
 build/AutoUnlockTests

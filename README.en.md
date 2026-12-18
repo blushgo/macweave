@@ -45,6 +45,8 @@ If the SSH check fails, resolve the connection or host identity issue first. Mac
 
 Click the Dock icon while the client is running or choose **MacWeave → 主窗口**. Reopening the device window never starts a new connection. Double-click the device to connect or return to its desktop. You can also open an available desktop directly from the Dock menu. Closing the device window leaves the desktop running. Closing the desktop returns to the device window and keeps SSH connected.
 
+If a connection or unlock finishes while MacWeave is in the background, the desktop opens behind your other windows once the first frame arrives. Select it or click **返回桌面** to resume live video and enter full screen if enabled.
+
 The last video sample shows dimensions and the rate submitted to the display layer. It can remain unchanged while the desktop is idle or in preview. The SSH heartbeat round trip includes queuing on both ends and does not measure input-to-display latency.
 
 ## Native settings
