@@ -69,6 +69,7 @@ void desktopClosed(Twin *w) {
     window = nil;
     updateDesktopMode();
     updateMenus();
+    desktopDidClose();
 }
 static void removeDisplay(void) {
     Twin *old = window;
@@ -102,12 +103,15 @@ void desktopList(NSDictionary *info, Link *session, NSString *user) {
         return;
     }
     if (![info[@"display"] isEqual:source[@"display"]] || ![info[@"rect"] isEqual:source[@"rect"]]) {
+        BOOL reopen = window != nil;
         removeDisplay();
         channel = session;
         title = [NSString stringWithFormat:@"%@ 桌面", user.length ? user.capitalizedString : @"远程"];
         source = info;
-        if (!dismissed)
+        if (!dismissed && (reopen || !MWPreference(MWManualDesktop)))
             createDesktop();
+        else
+            updateMenus();
     } else {
         source = info;
     }

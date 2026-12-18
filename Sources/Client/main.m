@@ -172,7 +172,6 @@ static void raiseLocally(Twin *w) {
 static void pickWindow(Twin *w) {
     if (!w)
         return;
-    [status orderOut:nil];
     BOOL restore = [w.row[@"mini"] boolValue] || [w.row[@"hidden"] boolValue];
     if (!restore)
         raiseLocally(w);
@@ -225,62 +224,133 @@ static void resetWindows(void) {
     started = NO;
     updateMenus();
 }
+// Heartbeats share the control queue with video. A missing or late reply
+// cannot safely be paired with another ping, so skip ambiguous samples.
+typedef struct { double sent, sample, rtt; } Heartbeat;
+static Heartbeat heartbeat;
+static void pingSent(double t) {
+    heartbeat.sent = heartbeat.sent ? -1 : t;
+}
+static void pongReceived(double t) {
+    if (heartbeat.sent > 0 && t >= heartbeat.sent && t - heartbeat.sent < 1.3) {
+        heartbeat.rtt = (t - heartbeat.sent) * 1000;
+        heartbeat.sample = t;
+    }
+    heartbeat.sent = 0;
+}
+static NSString *roundTrip(double t) {
+    if (!heartbeat.sample || t - heartbeat.sample > 4)
+        return nil;
+    return [NSString stringWithFormat:@"%.1f ms", heartbeat.rtt];
+}
+static Twin *availableMirror(void) {
+    Twin *w = twins[front];
+    if (w.ready && !w.miniaturized && ![w.row[@"hidden"] boolValue] &&
+        (![w.row[@"parent"] unsignedIntValue] || w.parentWindow))
+        return w;
+    for (Twin *t in twins.allValues)
+        if (t.ready && !t.miniaturized && ![t.row[@"hidden"] boolValue] && !MWTransient(t.row))
+            return t;
+    return nil;
+}
+static MWHomeMode homeMode(void) {
+    if (!endpoint)
+        return MWNeedsEndpoint;
+    if (remoteLocked)
+        return canViewLogin ? MWCanViewLogin : MWLocked;
+    if (waiting)
+        return MWConnecting;
+    if (!connected)
+        return nextTry > 0 ? MWRetrying : MWDisconnected;
+    if (desktopTitle()) {
+        if (desktopPending())
+            return MWDesktopStarting;
+        return desktopWindow() ? MWDesktopOpen : MWDesktopClosed;
+    }
+    if (!latestSeq)
+        return MWDiscovering;
+    if (!syncWindows)
+        return MWNoDesktop;
+    return availableMirror() ? MWMirrorsOnly : MWNoWindows;
+}
 static void displayStatus(void) {
-    unsigned ready = 0, ax = 0, mini = 0, full = 0;
-    for (Twin *w in twins.allValues) {
-        ready += w.ready;
-        ax += [w.row[@"ax"] boolValue];
-        mini += [w.row[@"mini"] boolValue] || [w.row[@"hidden"] boolValue];
-        full += [w.row[@"full"] boolValue];
+    if (!status)
+        return;
+    MWHomeMode mode = homeMode();
+    NSString *scope = syncWindows ? @"桌面与独立窗口" : @"仅桌面";
+    NSString *hint = nil;
+    if (connected && latestSeq && syncWindows) {
+        unsigned ready = 0, control = 0, full = 0;
+        for (Twin *w in twins.allValues) {
+            ready += w.ready;
+            control += [w.row[@"ax"] boolValue];
+            full += [w.row[@"full"] boolValue];
+        }
+        scope = [NSString stringWithFormat:@"%@%lu 个独立窗口 · %u 个可控制",
+                    desktopTitle() ? @"桌面 · " : @"", (unsigned long)twins.count, control];
+        hint = [NSString stringWithFormat:@"%u 个窗口已就绪，%u 个全屏，%d 块扩展屏。可从「远程窗口」菜单切换。", ready, full, extra];
     }
-    NSString *summary = connected
-                            ? [NSString stringWithFormat:@"%lu 个窗口  ·  %u 已显示  ·  %u 可控制  ·  %u 全屏",
-                                                         (unsigned long)twins.count, ready, ax, full]
-                            : @"本机     →     远程 Mac";
-    NSString *detail = connected ? [NSString stringWithFormat:@"%@\n%u 个隐藏或最小化窗口   ·   %d 块扩展屏",
-                                                              delivery ?: @"正在接收窗口画面…", mini, extra]
-                                 : @"通过已配对的 SSH 直连\n连接时自动同步窗口，退出后释放远程会话。";
-    NSString *hint =
-        note ?: (connected ? @"在「远程窗口」菜单可切换和还原远程窗口。" : @"请保持本机解锁，远程 Mac 已登录。");
-    if (connected && !syncWindows) {
-        summary = @"窗口同步已关闭";
-        detail = desktopTitle() ? [NSString stringWithFormat:@"仅显示远程桌面\n%@", delivery ?: @"正在连接桌面…"]
-                                : @"远端尚未提供主屏画面。\n可开启窗口同步，单独查看共享窗口。";
-        hint = hostSupportsSync ? @"在 MacWeave 菜单中开启「同步远程窗口」即可恢复独立窗口。"
-                                : @"旧版 Host 仍可能发送独立窗口数据。请更新远端应用。";
-    } else if (!connected && !waiting && !syncWindows) {
-        detail = @"通过已配对的 SSH 直连\n连接后只显示远程桌面。";
+    switch (mode) {
+        case MWNeedsEndpoint:
+            scope = @"—";
+            hint = @"请先在远程 Mac 安装 MacWeave Host，再填写远程用户名和两台 Mac 的 IPv4 地址。";
+            break;
+        case MWDisconnected:
+        case MWConnecting:
+            hint = note.length ? note : state;
+            break;
+        case MWRetrying:
+            hint = [NSString stringWithFormat:@"%@ · %.0f 秒后重新连接", state, MAX(0, ceil(nextTry - now()))];
+            break;
+        case MWLocked:
+        case MWCanViewLogin:
+            scope = @"已暂停共享";
+            hint = canViewLogin ? @"可查看远程 Mac 的系统锁屏。解锁后将自动恢复连接。"
+                                : @"远端未启用锁屏交互。请在远程 Mac 上解锁，随后会自动恢复连接。";
+            break;
+        case MWDiscovering: hint = @"正在获取远端共享信息…"; break;
+        case MWNoDesktop:
+            scope = @"主屏不可用";
+            hint = @"请检查远端 Host 的主屏授权和排除列表，或开启窗口同步查看可共享的应用。";
+            break;
+        case MWNoWindows:
+            hint = @"远端未提供桌面。可从「远程窗口」菜单还原隐藏的应用，或等待可共享窗口。";
+            break;
+        case MWMirrorsOnly: break;
+        case MWDesktopStarting: hint = @"正在等待远程桌面的第一帧…"; break;
+        case MWDesktopClosed: hint = @"连接仍在。双击上方设备或按 ⇧⌘D 打开桌面。"; break;
+        case MWDesktopOpen:
+            if (!syncWindows)
+                hint = @"双击上方设备返回桌面。关闭桌面会保留连接，断开连接不会锁定远程 Mac。";
+            break;
     }
-    if (remoteLocked) {
-        summary = @"SSH 已连接  ·  正在等待解锁";
-        detail = canViewLogin ? @"可查看远程 Mac 的系统登录界面，也可在此等待。\n解锁后会自动恢复窗口和键鼠控制。"
-                              : @"远端未启用锁屏交互。请在远程 Mac 上解锁。\n解锁后会自动恢复窗口和键鼠控制。";
-        if (!syncWindows)
-            detail = canViewLogin ? @"可打开系统登录界面。解锁后只显示远程桌面。" : @"解锁后只显示远程桌面。";
-        hint = @"点击「断开连接」可停止等待。";
-    }
-    if (!endpoint) {
-        detail = @"先在远程 Mac 上安装 MacWeave Host，并确认本机可通过 SSH 免交互登录。";
-        hint = @"点击「设置连接…」填写用户名和两台 Mac 的 IPv4 地址。";
-    }
-    [status renderTitle:state ?: @"MacWeave"
-                summary:summary
-                 detail:detail
-                   hint:hint
-              connected:connected
-                waiting:waiting
-               retrying:nextTry > 0
-             needsSetup:!endpoint];
-    if (remoteLocked && canViewLogin)
-        [status offerLogin];
-    else if (connected && !syncWindows)
-        [status offerDesktopOnly:desktopTitle() != nil];
+    if (connected && note.length)
+        hint = note;
+    else if (connected && !syncWindows && !hostSupportsSync)
+        hint = @"当前只显示桌面。旧版 Host 仍可能传输独立窗口，请更新远端应用。";
+    [status renderDevice:endpoint mode:mode state:state sharing:scope video:connected ? delivery : nil
+                 latency:connected ? roundTrip(now()) : nil hint:hint ?: @""];
 }
 void showStatus(void) {
     displayStatus();
-    [status center];
+    if (status.miniaturized)
+        [status deminiaturize:nil];
     [status makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+    updateMenus();
+}
+void desktopDidClose(void) {
+    // Only a user close calls this path. Programmatic teardown clears the
+    // desktop delegate before closing, including on lock and disconnect.
+    Link *session = linkSession;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (connected && linkSession == session && !desktopWindow() && !shuttingDown && !isLocked()) {
+            if (NSApp.active)
+                showStatus();
+            else
+                [status orderFront:nil];
+        }
+    });
 }
 static NSMenuItem *add(NSMenu *menu, NSString *name, SEL action, NSString *key) {
     NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:name action:action keyEquivalent:key];
@@ -332,7 +402,7 @@ static void refreshPreferences(void) {
         @"sync":@(syncWindows), @"dock":@(MWDockEnabled()), @"fullscreen":@(!MWPreference(MWDesktopWindowed)),
         @"launch":@(!MWPreference(MWManualLaunch)), @"commands":@(!MWPreference(MWKeepShortcuts)),
         @"language":@(!MWPreference(MWKeepLanguage)), @"reverse":@(MWPreference(MWReverseScroll)),
-        @"profile":MWPreferredVideo(), @"videoSettings":@(hostSupportsVideo),
+        @"openDesktop":@(!MWPreference(MWManualDesktop)), @"profile":MWPreferredVideo(), @"videoSettings":@(hostSupportsVideo),
         @"available":@(MWTransferAvailable()), @"enabled":@(MWTransferEnabled()), @"busy":@(MWTransferBusy())
     } mutableCopy];
     if (hostPermissions)
@@ -347,7 +417,9 @@ static void menus(void) {
     bar.autoenablesItems = NO;
     NSMenu *app = sub(bar, @"MacWeave");
     add(app, @"设置…", @selector(showSettings:), @",");
-    add(app, @"连接状态…", @selector(status:), @"");
+    add(app, @"主窗口", @selector(status:), @"");
+    if (status.keyWindow || preferences.keyWindow)
+        add(app, @"关闭窗口", @selector(closeLocal:), @"w");
     add(app, @"连接设置…", @selector(settings:), @"").enabled = !connected && !waiting;
     NSString *label = autoUnlock.enrolled && !autoUnlock.enabled ? @"连接时自动解锁（已暂停）…" : @"连接时自动解锁…";
     add(app, label, @selector(editUnlock:), @"").state =
@@ -446,6 +518,7 @@ static void awaitUnlock(NSDictionary *packet, BOOL initial) {
         [status orderFront:nil];
 }
 static void disconnect(void) {
+    heartbeat = (Heartbeat){0};
     hostPermissions = nil;
     hostSupportsVideo = returnToDesktop = NO;
     loginWindow.delegate = nil;
@@ -471,6 +544,8 @@ static void start(BOOL explicitConnect) {
         return;
     }
     paused = NO;
+    if (explicitConnect && status && !status.visible && NSApp.active)
+        showStatus();
     if (!endpoint) {
         state = @"连接另一台 Mac";
         showStatus();
@@ -521,14 +596,22 @@ static void fail(NSString *message, BOOL retry) {
     if (retry && tries < 3 && !isLocked()) {
         int delay = 2 << tries++;
         nextTry = now() + delay;
-        note = [NSString stringWithFormat:@"%d 秒后自动重试。也可以直接点「连接远程 Mac」。", delay];
     }
-    if (!isLocked() && !shuttingDown)
+    if (isLocked() || shuttingDown)
+        return;
+    if (NSApp.active)
         showStatus();
+    else {
+        displayStatus();
+        [status orderFront:nil];
+    }
 }
 static void listing(NSDictionary *msg) {
     live = now();
+    BOOL hadDesktop = desktopWindow() != nil;
     desktopList(msg[@"desktop"], linkSession, endpoint.user);
+    if (hadDesktop && !desktopTitle() && !syncWindows && !status.visible && !preferences.visible)
+        [status orderFront:nil];
     latestSeq = [msg[@"seq"] intValue];
     applying = YES;
     NSNumber *selected = msg[@"front"];
@@ -593,7 +676,7 @@ static double coldUntil;
 static void hintVisibleWindow(void) {
     static double lastHint;
     static uint32_t old;
-    if (!NSApp.active || isLocked() || status.keyWindow || !started)
+    if (!NSApp.active || isLocked() || status.keyWindow || preferences.keyWindow || !started)
         return;
     // Occlusion changes during a Space transition, sometimes before the
     // destination window becomes key. Prefer it over a regular secondary.
@@ -637,10 +720,11 @@ static void position(void) {
         started = YES;
         lastFront = front;
         coldUntil = now() + 1.1;
-        [status orderOut:nil];
         showDesktop();
         return;
     }
+    if (status.keyWindow && (started || desktopTitle()))
+        return;
     if (desktopLive() || desktopSpaceActive())
         lastFront = front;
     finishDesktopRestore(w);
@@ -656,7 +740,6 @@ static void position(void) {
         started = YES;
         coldUntil = now() + MIN(3.0, .32 + .16 * twins.count);
         applying = YES;
-        [status orderOut:nil];
         for (Twin *t in twins.allValues)
             if (t.ready && t.visible && t != w)
                 [t orderFront:nil];
@@ -687,7 +770,16 @@ static void position(void) {
 - (void)closeDesktop:(id)sender {
     [desktopWindow() performClose:nil];
 }
+- (void)closeLocal:(id)sender {
+    NSWindow *key = NSApp.keyWindow;
+    if (key && (key == status || key == preferences))
+        [key performClose:nil];
+}
+- (void)windowDidBecomeKey:(NSNotification *)note { updateMenus(); }
+- (void)windowDidResignKey:(NSNotification *)note { updateMenus(); }
 - (void)status:(id)sender {
+    if (shuttingDown || isLocked())
+        return;
     returnToDesktop = NO;
     [preferences orderOut:nil];
     showStatus();
@@ -727,6 +819,7 @@ static void position(void) {
         BOOL on = [(NSSwitch *)control state] == NSControlStateValueOn;
         switch (control.tag) {
             case MWLaunch: MWSetPreference(MWManualLaunch, !on); break;
+            case MWDesktopOnConnect: MWSetPreference(MWManualDesktop, !on); break;
             case MWDesktopFull: MWSetPreference(MWDesktopWindowed, !on); break;
             case MWInputSource: MWSetPreference(MWKeepLanguage, !on); applied = nil; break;
             case MWCommandKeys: MWSetPreference(MWKeepShortcuts, !on); break;
@@ -768,7 +861,7 @@ static void position(void) {
         BOOL reveal = returnToDesktop && connected && !syncWindows;
         returnToDesktop = NO;
         if (reveal && !shuttingDown && !isLocked()) {
-            if (desktopTitle())
+            if (desktopTitle() && (desktopWindow() || !MWPreference(MWManualDesktop)))
                 showDesktop();
             else
                 showStatus();
@@ -795,17 +888,14 @@ static void position(void) {
         start(YES);
         return;
     }
-    [status orderOut:nil];
-    if (desktopWindow() || (!syncWindows && desktopTitle()))
+    if (desktopTitle())
         showDesktop();
-    else
-        raiseLocally(twins[front] ?: twins.allValues.firstObject);
+    else if (syncWindows)
+        raiseLocally(availableMirror());
 }
 - (void)stop:(id)sender {
-    if (!connected && !waiting && nextTry <= 0) {
-        [NSApp terminate:nil];
+    if (!connected && !waiting && nextTry <= 0)
         return;
-    }
     disconnect();
     state = @"已断开";
     showStatus();
@@ -856,8 +946,7 @@ static void position(void) {
         if (!syncWindows) {
             if (preferences.keyWindow) {
                 returnToDesktop = YES;
-            } else if (desktopTitle()) {
-                [status orderOut:nil];
+            } else if (desktopTitle() && (desktopWindow() || !MWPreference(MWManualDesktop))) {
                 showDesktop();
             } else {
                 showStatus();
@@ -918,6 +1007,7 @@ static void position(void) {
     endpoint = [MWEndpoint readFromURL:MWEndpoint.settingsURL];
     autoUnlock = [MWAutoUnlock new];
     status = [[MWConnectionPanel alloc] initWithTarget:controller];
+    status.delegate = self;
     menus();
     installKeys();
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification
@@ -959,6 +1049,8 @@ static void position(void) {
             static double ping;
             if (now() - ping > 1.3) {
                 ping = now();
+                if (connected)
+                    pingSent(ping);
                 [linkSession post:@{@"op" : @"ping"}];
             }
         }
@@ -968,11 +1060,9 @@ static void position(void) {
                 return;
             }
             if (now() - sampleTime > 1.75) {
-                delivery = video[@"width"]
-                               ? [NSString stringWithFormat:@"HEVC   %@ × %@   ·   %.1f 帧/秒送显", video[@"width"],
-                                                            video[@"height"], delivered / (now() - sampleTime)]
-                               : @"正在更新预览";
-                if (video[@"id"] && delivery.length) {
+                if (delivered && video[@"width"] && [video[@"epoch"] unsignedIntValue] == laneEpoch) {
+                    delivery = [NSString stringWithFormat:@"HEVC  ·  %@ × %@  ·  %.1f fps", video[@"width"],
+                                                           video[@"height"], delivered / (now() - sampleTime)];
                     Twin *target = [video[@"id"] isEqual:@(MWDesktopID)] ? desktopWindow() : twins[video[@"id"]];
                     [target.contentView setAccessibilityHelp:delivery];
                 }
@@ -987,29 +1077,21 @@ static void position(void) {
         }
         if (dirty)
             menus();
-        if (status.visible)
+        if (status.visible && !status.miniaturized && (status.occlusionState & NSWindowOcclusionStateVisible))
             displayStatus();
     });
 }
+- (NSMenu *)applicationDockMenu:(NSApplication *)app {
+    NSMenu *menu = [NSMenu new];
+    add(menu, @"主窗口", @selector(status:), @"");
+    if (connected && desktopTitle())
+        add(menu, desktopTitle(), @selector(desktop:), @"");
+    add(menu, @"设置…", @selector(showSettings:), @"");
+    return menu;
+}
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
-    if (presentLogin())
-        return NO;
-    if (!connected) {
-        if (!waiting) {
-            tries = 0;
-            launchConnection(desktopLaunch(NSAppleEventManager.sharedAppleEventManager.currentAppleEvent,
-                                           kAEReopenApplication));
-        }
-        showStatus();
-    } else if (desktopTitle()) {
-        showDesktop();
-    } else if (!keyTwin()) {
-        Twin *w = twins[front];
-        if (w.ready)
-            raiseLocally(w);
-        else
-            showStatus();
-    }
+    // A reopen is navigation only. Do not start SSH or arm login here.
+    [self status:nil];
     return NO;
 }
 - (void)applicationWillResignActive:(NSNotification *)n {
@@ -1044,6 +1126,8 @@ static void position(void) {
             state = @"远程 Mac 已解锁，正在恢复窗口…";
             nextTry = now() + .65;
             displayStatus();
+            if (status && !status.visible)
+                [status orderFront:nil];
         }
         return;
     }
@@ -1097,6 +1181,10 @@ static void position(void) {
     }
     if (!connected)
         return;
+    if ([event isEqual:@"pong"]) {
+        pongReceived(lastBeat);
+        return;
+    }
     if ([event isEqual:@"locked"]) {
         awaitUnlock(m, NO);
         return;
@@ -1165,6 +1253,10 @@ static void position(void) {
         return;
     if (h.epoch < laneEpoch)
         return;
+    if (laneEpoch != h.epoch) {
+        delivered = 0;
+        sampleTime = now();
+    }
     w.epoch = h.epoch;
     laneEpoch = h.epoch;
     [w presentSample:s];

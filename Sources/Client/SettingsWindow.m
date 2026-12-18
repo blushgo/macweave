@@ -102,7 +102,7 @@ static NSTextField *valueLabel(NSString *value) {
     return @[
         MWGroup(@"远程 Mac", @[
             MWFormRow(_model[@"peer"] ?: @"尚未设置连接", edit.enabled ? @"使用已配对的 SSH 账号。" : @"断开连接后可编辑地址和用户名。", edit),
-            MWFormRow(_model[@"state"] ?: @"未连接", @"断开连接不会锁定远程 Mac。", MWFormButton(@"连接状态…", _target, @selector(status:)))
+            MWFormRow(_model[@"state"] ?: @"未连接", @"断开连接不会锁定远程 Mac。", MWFormButton(@"主窗口", _target, @selector(status:)))
         ]),
         MWGroup(@"连接行为", @[
             [self toggle:@"打开 MacWeave 时连接" help:@"关闭后，需手动点击「连接远程 Mac」。" key:@"launch" tag:MWLaunch],
@@ -143,6 +143,7 @@ static NSTextField *valueLabel(NSString *value) {
             MWFormRow(@"在程序坞中显示远程应用", sync ? @"也可通过 ⌘Tab 切换远程应用。" : @"开启窗口同步后可用。", dock)
         ]),
         MWGroup(@"远程桌面", @[
+            [self toggle:@"连接后打开桌面" help:@"关闭后，双击主窗口中的设备或按 ⇧⌘D 打开。" key:@"openDesktop" tag:MWDesktopOnConnect],
             [self toggle:@"打开桌面时自动全屏" help:@"下次打开桌面窗口时生效。" key:@"fullscreen" tag:MWDesktopFull],
             MWFormRow(@"返回远程桌面", nil, valueLabel(@"⇧⌘D"))
         ])

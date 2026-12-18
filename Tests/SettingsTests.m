@@ -1,6 +1,7 @@
 // Run with MW_TEST_APPKIT=1 in a graphical login session. No SSH, capture,
 // TCC requests, real settings, system menu bar or visible windows.
 #import "SettingsWindow.h"
+#import "ConnectionPanel.h"
 #import "VideoProfile.h"
 #import "../Sources/Host/HostSettings.m"
 #include <assert.h>
@@ -68,7 +69,7 @@ static void client(NSString *style) {
     MWSettingsWindow *window = [[MWSettingsWindow alloc] initWithTarget:nil];
     [window refresh:@{@"peer":@"user@192.0.2.1", @"state":@"已连接远程 Mac", @"connected":@YES,
         @"verified":@YES, @"desktop":@YES, @"videoSettings":@YES, @"profile":MWDefaultVideoProfile(),
-        @"sync":@NO, @"fullscreen":@YES, @"language":@YES, @"commands":@YES, @"launch":@YES,
+        @"sync":@NO, @"openDesktop":@YES, @"fullscreen":@YES, @"language":@YES, @"commands":@YES, @"launch":@YES,
         @"login":@YES, @"canEnroll":@YES, @"audio":@NO}];
     assert(window.toolbar.items.count == 5);
     for (NSToolbarItem *item in window.toolbar.items) {
@@ -80,6 +81,8 @@ static void client(NSString *style) {
                 assert([findControl(window.contentView, label) isKindOfClass:NSPopUpButton.class]);
         } else if ([item.label isEqual:@"窗口"]) {
             assert(findControl(window.contentView, @"同步远程窗口").enabled);
+            assert(findControl(window.contentView, @"连接后打开桌面").integerValue == 1);
+            assert(findControl(window.contentView, @"打开桌面时自动全屏").integerValue == 1);
             NSControl *dock = findControl(window.contentView, @"在程序坞中显示远程应用");
             assert(dock && !dock.enabled);
             [window refresh:@{@"sync":@YES, @"dock":@YES}];
@@ -92,6 +95,53 @@ static void client(NSString *style) {
         }
     }
     [window close];
+}
+@interface TestDevice : NSObject
+@property int opens;
+@end
+@implementation TestDevice
+- (void)connect:(id)sender { _opens++; }
+@end
+
+static NSButton *actionButton(NSView *parent) {
+    if ([parent isKindOfClass:NSButton.class] && [[(NSButton *)parent keyEquivalent] isEqual:@"\r"])
+        return (NSButton *)parent;
+    for (NSView *child in parent.subviews) {
+        NSButton *found = actionButton(child);
+        if (found)
+            return found;
+    }
+    return nil;
+}
+static void home(NSString *style) {
+    TestDevice *target = [TestDevice new];
+    MWConnectionPanel *panel = [[MWConnectionPanel alloc] initWithTarget:target];
+    MWEndpoint *peer = [[MWEndpoint alloc] initWithUser:@"studio" source:@"192.0.2.1" address:@"192.0.2.2"];
+    NSButton *open = actionButton(panel.contentView);
+    NSGestureRecognizer *gesture = panel.contentView.subviews.firstObject.gestureRecognizers.firstObject;
+    assert(open && [gesture isKindOfClass:NSClickGestureRecognizer.class] &&
+           [(NSClickGestureRecognizer *)gesture numberOfClicksRequired] == 2);
+    for (NSNumber *entry in @[@(MWNeedsEndpoint), @(MWDisconnected), @(MWConnecting), @(MWLocked), @(MWCanViewLogin),
+                              @(MWDiscovering), @(MWNoDesktop), @(MWNoWindows), @(MWDesktopOpen), @(MWDesktopClosed)]) {
+        MWHomeMode mode = entry.integerValue;
+        [panel renderDevice:mode == MWNeedsEndpoint ? nil : peer mode:mode state:@"测试"
+                    sharing:@"仅桌面" video:@"HEVC  ·  5120 × 2880  ·  58.7 fps" latency:@"2.1 ms"
+                       hint:@"双击上方设备返回桌面。关闭桌面会保留连接，断开连接不会锁定远程 Mac。"];
+        BOOL blocked = mode == MWLocked || mode == MWConnecting || mode == MWDiscovering || mode == MWNoWindows;
+        assert(open.enabled == !blocked);
+        if (mode == MWCanViewLogin)
+            assert(open.action == @selector(viewLogin:));
+        if (mode == MWNoDesktop)
+            assert(open.action == @selector(toggleWindowSync:));
+        if (mode == MWDesktopOpen) {
+            assert([open.title isEqual:@"返回桌面"]);
+            verify(panel, @"Home", style);
+        }
+        if (blocked || mode == MWDesktopClosed)
+            assert([NSApp sendAction:gesture.action to:gesture.target from:gesture]);
+    }
+    assert([open.title isEqual:@"打开桌面"] && target.opens == 1);
+    [panel close];
 }
 static void host(NSString *style) {
     MWTestDefaults *defaults = [MWTestDefaults new];
@@ -123,6 +173,7 @@ int main(void) {
             NSApp.appearance = [NSAppearance appearanceNamed:name];
             NSString *style = [name isEqual:NSAppearanceNameAqua] ? @"light" : @"dark";
             client(style);
+            home(style);
             host(style);
         }
         puts("OK: native settings pages, light/dark layout, sync dependencies, Host cancel and validation.");

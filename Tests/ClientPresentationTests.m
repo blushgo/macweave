@@ -143,7 +143,9 @@ static void login(void) {
     [controller applicationDidBecomeActive:activation];
     assert(loginWindow && presentations == 3);
     [controller applicationShouldHandleReopen:(id)app hasVisibleWindows:YES];
-    assert(presentations == 4);
+    assert(presentations == 3 && waiting && remoteLocked && !prepared);
+    [controller viewLogin:nil];
+    assert(presentations == 4 && !prepared);
     disconnect();
 
     localLock = YES;
@@ -236,6 +238,49 @@ static void windowSync(void) {
     [controller toggleWindowSync:nil];
     assert(syncWindows && !disabled);
 }
+static void homeNavigation(void) {
+    // A Dock reopen must never initiate a connection, including after a stop.
+    assert(endpoint && homeMode() == MWDisconnected);
+    [controller applicationShouldHandleReopen:(id)app hasVisibleWindows:NO];
+    assert(!linkSession && !waiting && !foregroundConnect && homeMode() == MWDisconnected);
+    nextTry = now() + 9;
+    assert(homeMode() == MWRetrying);
+    [controller applicationShouldHandleReopen:(id)app hasVisibleWindows:YES];
+    assert(!linkSession && !waiting && nextTry);
+    nextTry = 0;
+    waiting = YES;
+    assert(homeMode() == MWConnecting);
+    remoteLocked = YES;
+    assert(homeMode() == MWLocked);
+    canViewLogin = YES;
+    assert(homeMode() == MWCanViewLogin);
+    canViewLogin = remoteLocked = waiting = NO;
+    connected = YES;
+    linkSession = [TestLink new];
+    Link *same = linkSession;
+    [controller applicationShouldHandleReopen:(id)app hasVisibleWindows:NO];
+    assert(linkSession == same && homeMode() == MWDiscovering);
+    latestSeq = 1;
+    assert(homeMode() == MWNoWindows);
+    syncWindows = NO;
+    assert(homeMode() == MWNoDesktop);
+    assert(!roundTrip(5));
+    pingSent(5);
+    pongReceived(5.003);
+    assert(roundTrip(6) && fabs(heartbeat.rtt - 3.) < .001);
+    assert(!roundTrip(10));
+    pingSent(11);
+    pingSent(13);
+    pongReceived(13.01);
+    assert(!roundTrip(13.02));
+    pingSent(14);
+    pongReceived(14.005);
+    assert(roundTrip(14.1));
+    disconnect();
+    assert(!roundTrip(14.2));
+    endpoint = nil;
+    assert(homeMode() == MWNeedsEndpoint);
+}
 static void windows(void) {
     MWWindowShape normal = MWMirrorShape(@{}, NO);
     assert(normal.shadow && normal.radius > 0);
@@ -253,6 +298,7 @@ int main(void) {
     @autoreleasepool {
         login();
         windowSync();
+        homeNavigation();
         windows();
         puts("OK: lock viewer, recovery, desktop-only focus, window sync and mirror shape transitions.");
     }

@@ -41,11 +41,17 @@ For a headless host, [MacWeave Display](docs/headless-display.md#english) can ma
 
 If the SSH check fails, resolve the connection or host identity issue first. MacWeave never accepts a new host key on your behalf. Rebuilding either app may require granting permissions again.
 
+## Device window
+
+Click the Dock icon while the client is running or choose **MacWeave → 主窗口**. Reopening the device window never starts a new connection. Double-click the device to connect or return to its desktop. You can also open an available desktop directly from the Dock menu. Closing the device window leaves the desktop running. Closing the desktop returns to the device window and keeps SSH connected.
+
+The last video sample shows dimensions and the rate submitted to the display layer. It can remain unchanged while the desktop is idle or in preview. The SSH heartbeat round trip includes queuing on both ends and does not measure input-to-display latency.
+
 ## Native settings
 
 Choose **MacWeave → 设置…** or press **Command-comma**. Common switches remain available in the menu. General manages the connection, launch behavior and optional automatic unlock. Display adjusts the live video size cap, frame rate target and bitrate preset. Defaults are native size up to 5K, 60 fps and balanced quality. Update both peers for live changes. These controls leave the physical display, previews and lock video unchanged.
 
-Windows controls independent mirrors, Dock entries and full screen on desktop open. Keyboard and Mouse controls ABC/Pinyin synchronization, Command shortcuts and scroll direction. Sharing and Security shows host permissions and the current session's optional text and file transfers. Only the host can grant access. Disconnecting resets both transfer switches.
+Windows controls independent mirrors, Dock entries, whether to open the desktop on connection and whether it opens full screen. These last two choices are independent of connecting on launch. Keyboard and Mouse controls ABC/Pinyin synchronization, Command shortcuts and scroll direction. Sharing and Security shows host permissions and the current session's optional text and file transfers. Only the host can grant access. Disconnecting resets both transfer switches.
 
 While connected, use **MacWeave** in the host menu bar to see the sharing mode, open host settings or disconnect. Otherwise launch MacWeave Host directly. Reconnect after saving changes. Disconnecting does not lock the host. Its existing idle and lock policy still applies.
 
@@ -76,7 +82,7 @@ MacWeave uses its existing SSH connection without Apple Screen Sharing. macOS ma
 - Click a window to focus it. Input waits for matching focus on the host. Move by dragging an empty part of the title bar and resize from the bottom-right corner.
 - Use the remote app menus or its red, yellow and green controls. **远程窗口** lists remote windows and restores minimized ones. **Control-Command-F** requests full screen. Switch local Spaces as usual.
 - Enable ABC and Simplified Pinyin on both Macs. Update both apps to see the host's compact horizontal Pinyin candidate strip next to the editing window. Use a number key to select a word, or click a candidate and press Space to confirm. Escape cancels composition. Expanded panels and third-party input methods may be unavailable.
-- **Command-comma** opens settings. Choose **连接状态…** for connection status. **断开连接** disconnects. **Command-Q** quits the client and leaves the host apps running.
+- **Command-comma** opens settings. Choose **主窗口** for connection status. **断开连接** disconnects. **Command-Q** quits the client and leaves the host apps running.
 
 The foreground window gets one hardware HEVC stream targeting 60 fps, up to a 5K pixel budget. Background windows receive periodic JPEG previews. The client reports frames submitted to the display layer. This measurement cannot establish the physical refresh rate or input latency.
 
