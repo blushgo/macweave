@@ -78,6 +78,8 @@ static NSTextField *valueLabel(NSString *value) {
 - (NSView *)choice:(NSString *)title tag:(MWSetting)tag values:(NSArray *)values
             labels:(NSArray *)labels key:(NSString *)key {
     NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 186, 26) pullsDown:NO];
+    // NSPopUpButton inherits NSButton but the selected item is not the field label.
+    popup.accessibilityLabel = title;
     [popup addItemsWithTitles:labels];
     for (NSUInteger i = 0; i < values.count; i++)
         [popup itemAtIndex:i].representedObject = values[i];

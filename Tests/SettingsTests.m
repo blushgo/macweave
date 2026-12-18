@@ -75,7 +75,10 @@ static void client(NSString *style) {
         assert(item.image && [NSApp sendAction:item.action to:item.target from:item]);
         assert([window.toolbar.selectedItemIdentifier isEqual:item.itemIdentifier]);
         verify(window, item.label, style);
-        if ([item.label isEqual:@"窗口"]) {
+        if ([item.label isEqual:@"显示"]) {
+            for (NSString *label in @[@"传输分辨率上限", @"目标帧率", @"画质"])
+                assert([findControl(window.contentView, label) isKindOfClass:NSPopUpButton.class]);
+        } else if ([item.label isEqual:@"窗口"]) {
             assert(findControl(window.contentView, @"同步远程窗口").enabled);
             NSControl *dock = findControl(window.contentView, @"在程序坞中显示远程应用");
             assert(dock && !dock.enabled);
