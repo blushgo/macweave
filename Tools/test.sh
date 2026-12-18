@@ -2,10 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build
-bash -n Tools/display-login.sh
-bash -n Tools/install.sh
-bash -n Tools/build-dock.sh
-bash -n Tools/build-dock.sh
+for script in build build-dock install display-login; do bash -n "Tools/$script.sh"; done
 
 flags=(-fobjc-arc -mmacosx-version-min=15.0 -Wall -Werror -Wno-unused-function
        -Wno-deprecated-declarations -ISources/Common -ISources/Client -ISources/Host)
@@ -36,9 +33,13 @@ build/DeviceTests
 xcrun clang "${flags[@]}" "${libs[@]}" -framework SystemConfiguration -framework Security -framework ApplicationServices \
   Tests/DiscoveryTests.m Sources/Client/Discovery.m Sources/Client/DeviceEditor.m "${registry[@]}" -o build/DiscoveryTests
 build/DiscoveryTests
+# ClientPresentationTests includes the controller and application delegate itself.
 client=()
 for file in Sources/Client/*.m; do
-  [[ "$file" == Sources/Client/main.m ]] || client+=("$file")
+  case "$file" in
+    Sources/Client/main.m|Sources/Client/Library.m|Sources/Client/Controller*.m) ;;
+    *) client+=("$file") ;;
+  esac
 done
 xcrun clang "${flags[@]}" "${libs[@]}" -framework Carbon -framework ApplicationServices -framework AVFoundation \
   -framework CoreMedia -framework CoreVideo -framework ImageIO -framework VideoToolbox -framework Security \

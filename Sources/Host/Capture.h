@@ -2,10 +2,6 @@
 #import "Wire.h"
 #import "Platform.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
-BOOL sendPacket(NSData *packet);
-BOOL congested(void);
-BOOL sendLoginVideo(NSData *packet, BOOL (^valid)(void));
-void notifyClient(NSDictionary *msg);
 @interface VideoLane : NSObject
 @property(copy) NSString *audioToken;
 @property(nonatomic, copy) NSDictionary *profile;

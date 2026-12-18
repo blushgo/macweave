@@ -3,6 +3,7 @@
 #import "AppAudio.h"
 #import "Desktop.h"
 #import "Capture.h"
+#import "Outbox.h"
 #import "Login.h"
 #import <VideoToolbox/VideoToolbox.h>
 #import <ImageIO/ImageIO.h>

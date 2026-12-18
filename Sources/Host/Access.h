@@ -133,15 +133,3 @@ static BOOL targetFocused(pid_t p, unsigned i) {
         return NO;
     return wid(focusedWindow(appRef(p), p)) == i && active() == p;
 }
-NSArray *menuTreeFor(pid_t pid);
-NSString *performMenu(NSDictionary *d, pid_t pid, CGWindowID wid);
-NSDictionary *lights(id w);
-NSString *operate(NSDictionary *d, id w);
-void releaseHeldKeys(void);
-void releaseInput(void);
-void cancelPointer(void);
-void desktopPointer(NSDictionary *event, CGRect bounds);
-void shutdownDisplays(void);
-int extraDisplays(void);
-NSString *toggleRemote(pid_t pid, CGWindowID num, id window, BOOL full);
-void displayMaintenance(void);

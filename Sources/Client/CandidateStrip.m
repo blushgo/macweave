@@ -1,4 +1,4 @@
-#import "Candidates.h"
+#import "CandidateStrip.h"
 #import "Composition.h"
 #import <ImageIO/ImageIO.h>
 

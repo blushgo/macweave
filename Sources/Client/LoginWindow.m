@@ -1,3 +1,4 @@
+#import "ClientApp.h"
 #import "LoginWindow.h"
 #import "AutoUnlock.h"
 #import "Windows.h"

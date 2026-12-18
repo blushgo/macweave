@@ -61,4 +61,3 @@ void syncChildWindows(NSDictionary<NSNumber *, Twin *> *twins);
 void installKeys(void);
 BOOL command(Twin *w, NSString *op, NSDictionary *data);
 BOOL authorized(Twin *w);
-void updateMenus(void);
