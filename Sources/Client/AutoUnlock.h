@@ -13,9 +13,10 @@ typedef struct {
 BOOL MWLoginStrokes(const uint8_t *bytes, size_t count, MWLoginStroke *keys);
 void MWClearBytes(void *buffer, size_t count);
 
-// One local enrollment. There is no password getter. The callback must consume
-// the temporary strokes synchronously, while the original viewer is still valid.
+// One device's unlockDefaults domain per enrollment. There is no password getter.
+// The callback must consume temporary strokes synchronously in the original viewer.
 @interface MWAutoUnlock : NSObject
+- (instancetype)init NS_UNAVAILABLE;
 - (instancetype)initWithDefaults:(NSUserDefaults *)defaults keychain:(SecKeychainRef)keychain;
 @property(readonly) BOOL enrolled;
 @property(readonly) BOOL enabled;

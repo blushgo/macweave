@@ -2,7 +2,7 @@
 
 <h1 align="center">MacWeave</h1>
 
-<p align="center"><strong>Two Macs. One workspace.</strong></p>
+<p align="center"><strong>Multiple Macs. One workspace.</strong></p>
 <p align="center"><a href="README.md">简体中文</a> · English · <a href="LICENSE">MIT</a></p>
 
 Keep your editor open on one Mac and place a browser from another Mac next to it. The browser runs on the other machine. MacWeave presents each shareable window as an AppKit window on your local Mac, with its own position, size and full-screen Space.
@@ -37,11 +37,15 @@ For a headless host, [MacWeave Display](docs/headless-display.md#english) can ma
    ```
 
 2. Copy **MacWeave Host.app** to `~/Applications/MacWeave Host.app` in that host account. Keep the exact name. Open it to check Screen Recording and Accessibility under **System Settings → Privacy & Security**. The client will start the host for subsequent sessions.
-3. Copy **MacWeave.app** to the client Mac and open it. Allow Local Network if prompted. Select **设置连接…** and enter the remote account name, local IPv4 address and remote IPv4 address, in that order. Select **保存并连接** to connect. The next launch reuses these three settings. To change them, disconnect and choose **连接设置…**.
+3. Copy **MacWeave.app** to the client Mac and open it. Allow Local Network if prompted. Click **＋**. Choose an SSH service under **查找附近** or type a remote IPv4 address. Enter the remote account short name and optionally a display name. Click **保存**, then double-click the device to connect. The client chooses the most specific directly connected subnet, preferring Thunderbolt on ties. Use **高级…** to override the local IPv4. Saved connections keep that address on retry.
 
 If the SSH check fails, resolve the connection or host identity issue first. MacWeave never accepts a new host key on your behalf. Rebuilding either app may require granting permissions again.
 
 ## Device window
+
+The first upgrade imports your previous endpoint as the default device and preserves its preferences and unlock enrollment. New devices require manual connection by default. Right-click a row to choose a default, mark a favorite, change its position within its group, edit it or remove it. Only the default device can connect on launch.
+
+The app menu, menu bar icon and Dock menu can switch devices. Each remote login session accepts a single viewer. A viewer can connect to multiple Macs. With both ends updated, the selected Mac supplies live video and the others send occasional previews. Switching releases held keys, closes the previous login viewer and cancels pending transfers and audio from that device. Each device has separate settings, retry state and optional Keychain enrollment.
 
 Click the Dock icon while the client is running or choose **MacWeave → 主窗口**. Reopening the device window never starts a new connection. Double-click the device to connect or return to its desktop. You can also open an available desktop directly from the Dock menu. Closing the device window leaves the desktop running. Closing the desktop returns to the device window and keeps SSH connected.
 
@@ -55,7 +59,7 @@ Choose **MacWeave → 设置…** or press **Command-comma**. Common switches re
 
 Windows controls independent mirrors, Dock entries, whether to open the desktop on connection and whether it opens full screen. These last two choices are independent of connecting on launch. Keyboard and Mouse controls ABC/Pinyin synchronization, Command shortcuts and scroll direction. Sharing and Security shows host permissions and the current session's optional text and file transfers. Only the host can grant access. Disconnecting resets both transfer switches.
 
-While connected, use **MacWeave** in the host menu bar to see the sharing mode, open host settings or disconnect. Otherwise launch MacWeave Host directly. Reconnect after saving changes. Disconnecting does not lock the host. Its existing idle and lock policy still applies.
+While connected, use **MacWeave** in the host menu bar to see the self-reported client name, elapsed time and sharing mode, open host settings or disconnect. Otherwise launch MacWeave Host directly. Reconnect after saving changes. Lock on manual disconnect is off by default. Enable it per device under **设置 → 通用**. Only choosing **断开连接** in an active session requests a lock. Check the result in the device window. This requires a compatible host, desktop sharing and lock screen interaction. Quitting the app, closing a desktop or losing the network does not request a lock.
 
 ## Optional desktop
 
@@ -94,14 +98,14 @@ To view just the desktop, uncheck **同步远程窗口** in the MacWeave menu. T
 
 Update both peers to stop sending per-window video, previews and menus while sync is off. Older hosts may still send them. The full desktop still includes content visible on the host's main display.
 
-The Dock and ⌘Tab can show one entry per eligible remote app, up to 24. Turn this off in the MacWeave menu. Quitting an entry hides it for the session and leaves the remote app running.
+The Dock and ⌘Tab can show one entry per eligible remote app, up to 24 across all devices. Turn this off in the MacWeave menu. Quitting an entry hides it for the session and leaves the remote app running.
 
-Look for the blue and purple MacWeave badge with two overlapping windows in the lower-right corner of each remote app icon. Hover for the app name and remote user. With both ends updated, icons come from the host even if the app is absent locally. A colored initial stands in when the icon is unavailable. Entries are temporary and close on disconnect. Avoid pinning them to the Dock.
+Look for the blue and purple MacWeave badge with two overlapping windows in the lower-right corner of each remote app icon. Hover for the app and device names. With both ends updated, icons come from the host even if the app is absent locally. A colored initial stands in when the icon is unavailable. Entries are temporary and close on disconnect. Avoid pinning them to the Dock.
 
 Configure excluded bundle IDs on the host and reconnect. Any custom exclusion suspends whole-display sharing. Application audio, manual clipboard text (16 KiB) and individual files (1 MiB) require explicit opt-in on both ends. See [privacy and limits](SECURITY.md).
 
 MacWeave uses private macOS interfaces for some window, Space and virtual display operations. Changes to macOS can break them. The desktop reflects the current Space on the primary display. The optional lock screen viewer is separate.
 
-To uninstall, disable automatic unlock and delete its Keychain item, disconnect, revoke app permissions, remove both apps and delete the client settings at `~/Library/Application Support/MacWeave/Endpoint.plist`. See [security and privacy](SECURITY.md).
+To uninstall, disable automatic unlock and delete its Keychain item for each device, disconnect, revoke app permissions, remove both apps and delete the client settings in `~/Library/Application Support/MacWeave/`, including `Devices.plist` and any legacy `Endpoint.plist`. See [security and privacy](SECURITY.md).
 
 [MIT license](LICENSE). Mac is a trademark of Apple Inc. MacWeave is independent of Apple Inc. and is not endorsed by Apple.

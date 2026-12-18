@@ -61,6 +61,12 @@
         sendDesktopPreview(_filter, _size, _token);
     }
 }
+- (void)demote {
+    if (_mode == MWViewLive) {
+        _mode = MWViewPreview;
+        _lastPreview = 0;
+    }
+}
 - (void)select:(NSDictionary *)d lane:(VideoLane *)lane {
     NSNumber *token = d[@"token"], *mode = d[@"mode"];
     if (!_filter || !MWDesktopSelection(d, _token, _display, shape(_bounds)))

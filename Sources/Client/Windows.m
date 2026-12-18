@@ -4,6 +4,16 @@
 #import "Desktop.h"
 #import "DesktopView.h"
 #import "TransferUI.h"
+BOOL command(Twin *w, NSString *op, NSDictionary *data) {
+    return [w.session command:w op:op data:data];
+}
+BOOL authorized(Twin *w) {
+    return [w.session authorized:w];
+}
+static void focusWindow(Twin *w, BOOL restore) {
+    [w.session focusWindow:w restore:restore];
+}
+
 static NSRect screenFrame(void) {
     return NSScreen.screens.firstObject.frame;
 }
@@ -56,12 +66,12 @@ static void pointer(Twin *w, NSEvent *e, NSString *t) {
     NSPoint p = unit(w, e);
     if (p.x < 0) {
         if ([t isEqual:@"up"])
-            releaseKeys();
+            [w.session releaseKeys];
         return;
     }
     CGFloat y = e.type == NSEventTypeScrollWheel ? e.scrollingDeltaY : 0,
             x = e.type == NSEventTypeScrollWheel ? e.scrollingDeltaX : 0;
-    if (e.type == NSEventTypeScrollWheel && MWPreference(MWReverseScroll)) {
+    if (e.type == NSEventTypeScrollWheel && [w.session preference:MWReverseScroll]) {
         x = -x;
         y = -y;
     }
@@ -82,7 +92,7 @@ static void pointer(Twin *w, NSEvent *e, NSString *t) {
 }
 @implementation Canvas
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
-    if (!MWTransferAcceptsDrop() || !(sender.draggingSourceOperationMask & NSDragOperationCopy))
+    if (![(Twin *)self.window session].transfers.acceptsDrop || !(sender.draggingSourceOperationMask & NSDragOperationCopy))
         return NSDragOperationNone;
     NSArray<NSPasteboardItem *> *items = sender.draggingPasteboard.pasteboardItems;
     return items.count == 1 && [items.firstObject.types containsObject:NSPasteboardTypeFileURL]
@@ -99,7 +109,7 @@ static void pointer(Twin *w, NSEvent *e, NSString *t) {
     if (![self prepareForDragOperation:sender])
         return NO;
     NSString *value = [sender.draggingPasteboard.pasteboardItems.firstObject stringForType:NSPasteboardTypeFileURL];
-    return value.length && MWTransferDrop(self.window, [NSURL URLWithString:value]);
+    return value.length && [[(Twin *)self.window session].transfers sendFile:[NSURL URLWithString:value] inWindow:self.window];
 }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e {
     return YES;
@@ -251,7 +261,8 @@ static __weak Twin *transitioning;
     [super sendEvent:e];
 }
 - (void)windowDidBecomeKey:(NSNotification *)n {
-    updateDesktopMode();
+    [self.session activateSession];
+    [self.session updateVisibility];
     if (self.desktop) {
         updateMenus();
         return;
@@ -266,12 +277,12 @@ static __weak Twin *transitioning;
 }
 - (void)windowDidResignKey:(NSNotification *)n {
     self.dragging = NO;
-    releaseKeys();
-    updateDesktopMode();
+    [self.session releaseKeys];
+    [self.session updateVisibility];
 }
 - (void)windowWillClose:(NSNotification *)n {
     if (self.desktop)
-        desktopClosed(self);
+        [self.session.desktopView desktopClosed:self];
 }
 - (void)windowDidDeminiaturize:(NSNotification *)n {
     if (!_indirect && !self.desktop)
@@ -295,12 +306,12 @@ static __weak Twin *transitioning;
 - (void)windowDidEnterFullScreen:(NSNotification *)n {
     [self transitionDone];
     if (!self.desktop)
-        afterTransition(self);
+        [self.session afterTransition:self];
 }
 - (void)windowDidExitFullScreen:(NSNotification *)n {
     [self transitionDone];
     if (!self.desktop)
-        afterTransition(self);
+        [self.session afterTransition:self];
 }
 - (void)windowDidFailToEnterFullScreen:(NSWindow *)w {
     [self transitionDone];
@@ -341,7 +352,7 @@ static __weak Twin *transitioning;
     }
     [self updateWindowShape];
     _seen = now();
-    self.title = [NSString stringWithFormat:@"融窗 · %@%@", row[@"title"],
+    self.title = [NSString stringWithFormat:@"%@ · %@%@", self.session.displayName ?: @"融窗", row[@"title"],
                                             [row[@"ax"] boolValue]           ? @""
                                             : [row[@"otherSpace"] boolValue] ? @" 〔其他空间〕"
                                                                              : @" 〔仅预览〕"];
@@ -359,7 +370,7 @@ static __weak Twin *transitioning;
         // Even ordering below an off-Space sibling can make AppKit jump to
         // that Space. Keep the preview and menu current, and only present
         // the window once the user leaves the desktop or explicitly picks it.
-        if (desktopSpaceActive()) {
+        if (!self.session.isSelected || self.session.desktopView.desktopSpaceActive) {
             _indirect = NO;
             return;
         }
@@ -381,6 +392,7 @@ static __weak Twin *transitioning;
     _indirect = NO;
 }
 - (void)reveal {
+    self.currentFrame = YES;
     if (!_ready) {
         _ready = YES;
         [self applyRow:_row];
@@ -416,9 +428,12 @@ static __weak Twin *transitioning;
         [(Canvas *)root setImage:nil];
     }
     _surface.frame = root.bounds;
-    MWPresentVideo(_surface, _player, s);
+    BOOL accepted = MWPresentVideo(_surface, _player, s);
     [CATransaction commit];
-    [self reveal];
+    if (accepted)
+        [self reveal];
+    else
+        self.currentFrame = NO;
 }
 - (void)discard {
     _indirect = YES;
@@ -501,7 +516,7 @@ void installKeys(void) {
                                                    NSEventModifierFlagShift | NSEventModifierFlagOption);
                                               if (e.keyCode == 49 && (mods & NSEventModifierFlagControl))
                                                   return e;
-                                              if (e.keyCode == 2 && desktopTitle() && mods == (NSEventModifierFlagCommand |
+                                              if (e.keyCode == 2 && w.session.desktopView.desktopTitle && mods == (NSEventModifierFlagCommand |
                                                                            NSEventModifierFlagShift))
                                                   return e;
                                               if (w.desktop && e.keyCode == 13 && mods == NSEventModifierFlagCommand) {
@@ -517,7 +532,7 @@ void installKeys(void) {
                                               }
                                               if ((mods & NSEventModifierFlagCommand) &&
                                                   (e.keyCode == 12 || e.keyCode == 4 || e.keyCode == 43 ||
-                                                   MWPreference(MWKeepShortcuts)))
+                                                   [w.session preference:MWKeepShortcuts]))
                                                   return e;
                                               if (!authorized(w)) {
                                                   if (down && !e.isARepeat)

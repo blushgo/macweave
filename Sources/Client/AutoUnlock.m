@@ -76,9 +76,6 @@ static BOOL accessItem(SecKeychainRef override, BOOL (^operation)(SecKeychainRef
     NSString *account, *pending;
     NSData *originalStore;
 }
-- (instancetype)init {
-    return [self initWithDefaults:NSUserDefaults.standardUserDefaults keychain:NULL];
-}
 - (instancetype)initWithDefaults:(NSUserDefaults *)defaults keychain:(SecKeychainRef)keychain {
     if ((self = [super init])) {
         preferences = defaults;

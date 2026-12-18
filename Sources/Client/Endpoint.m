@@ -2,7 +2,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #include <arpa/inet.h>
 
-static BOOL validAddress(NSString *value) {
+BOOL MWValidIPv4(NSString *value) {
     if (![value isKindOfClass:NSString.class] || value.length > 15)
         return NO;
     struct in_addr ip;
@@ -31,7 +31,7 @@ static BOOL validAddress(NSString *value) {
     if (![user isKindOfClass:NSString.class] || user.length > 64 ||
         ![[NSPredicate predicateWithFormat:@"SELF MATCHES %@", @"[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}"]
             evaluateWithObject:user] ||
-        !validAddress(source) || !validAddress(address) || [source isEqual:address])
+        !MWValidIPv4(source) || !MWValidIPv4(address) || [source isEqual:address])
         return nil;
     if ((self = [super init])) {
         _user = [user copy];

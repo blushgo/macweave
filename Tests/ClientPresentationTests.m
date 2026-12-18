@@ -8,31 +8,34 @@
 
 static BOOL localLock, active;
 static int videoFrames, discarded;
-static BOOL disabled;
 static NSMutableArray *syncChanges;
-@interface TestPreferences : NSObject
-@end
-@implementation TestPreferences
-+ (instancetype)standardUserDefaults { return [self new]; }
-- (void)setBool:(BOOL)value forKey:(NSString *)key {
-    assert([key isEqual:@"DisableWindowSync"]);
-    disabled = value;
-}
-- (BOOL)boolForKey:(NSString *)key { return disabled; }
-@end
 @interface TestMirror : NSObject
+@property(weak) id<MWWindowSession> session;
+@property(copy) NSDictionary *row;
+@property BOOL currentFrame, ready, changing, desktop;
+@property(getter=isKeyWindow) BOOL keyWindow;
+@property(getter=isMiniaturized) BOOL miniaturized;
+@property double seen;
+@property unsigned epoch, birth;
+@property int frames;
 @end
 @implementation TestMirror
+- (void)still:(NSData *)image { self.currentFrame = YES; self.frames++; }
+- (void)presentSample:(CMSampleBufferRef)sample { self.currentFrame = YES; self.frames++; }
 - (void)discard { discarded++; }
 @end
 static int presentations, dismissals, prepared, handoffs;
 
 @interface TestLink : Link
 @property(nonatomic, copy) NSDictionary *selection;
+@property(nonatomic, strong) NSMutableArray<NSDictionary *> *messages;
 @end
 @implementation TestLink
 - (NSString *)unlockBinding { return @"synthetic"; }
 - (void)post:(NSDictionary *)message {
+    if (!_messages)
+        _messages = [NSMutableArray array];
+    [_messages addObject:message];
     if ([message[@"op"] isEqual:@"view"])
         self.selection = message;
     if ([message[@"op"] isEqual:@"syncWindows"])
@@ -82,92 +85,112 @@ static TestApplication *app;
 - (void)tick {}
 @end
 
-#define NSUserDefaults TestPreferences
+
 #define main clientMain
 #define MWLoginWindow TestViewer
 #define isLocked() localLock
 #define NSApp ((NSApplication *)(id)app)
 #include "../Sources/Client/main.m"
-#undef NSUserDefaults
+
 #undef NSApp
 #undef main
 #undef MWLoginWindow
 #undef isLocked
 
+
+// Never read or change the installed application's preferences.
+@interface TestController : Controller
+@property(strong) NSUserDefaults *sandbox;
+@property(copy) NSString *suite;
+@end
+@implementation TestController
+- (NSUserDefaults *)defaults {
+    if (!_sandbox) {
+        _suite = NSUUID.UUID.UUIDString;
+        _sandbox = [[NSUserDefaults alloc] initWithSuiteName:_suite];
+    }
+    return _sandbox;
+}
+- (void)dealloc {
+    if (_suite)
+        [_sandbox removePersistentDomainForName:_suite];
+}
+@end
+
 static void locked(BOOL allowed) {
-    waiting = YES;
-    linkSession = [Link new];
+    controller->waiting = YES;
+    controller->linkSession = [Link new];
     [controller receive:@{@"event" : @"hello", @"v" : @(MWProtocolVersion), @"locked" : @YES, @"holding" : @YES,
                           @"ax" : @YES, @"sc" : @YES, @"loginVideo":@YES, @"loginView" : @(allowed)}];
-    assert(waiting && remoteLocked && !connected);
+    assert(controller->waiting && controller->remoteLocked && !controller->connected);
 }
 
 static void login(void) {
     app = [TestApplication new];
     NSNotification *activation = [NSNotification notificationWithName:NSApplicationDidBecomeActiveNotification object:app];
-    controller = [Controller new];
+    controller = [TestController new];
     active = YES;
-    waiting = YES;
-    linkSession = [Link new];
+    controller->waiting = YES;
+    controller->linkSession = [Link new];
     [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@YES, @"holding":@YES,
                           @"ax":@YES, @"sc":@YES, @"loginView":@YES}];
-    assert(remoteLocked && waiting && !canViewLogin && !loginWindow);
-    disconnect();
+    assert(controller->remoteLocked && controller->waiting && !controller->canViewLogin && !controller->loginWindow);
+    [controller disconnect];
     locked(NO);
     [controller viewLogin:nil];
-    assert(!loginWindow && !presentations);
-    disconnect();
+    assert(!controller->loginWindow && !presentations);
+    [controller disconnect];
 
     locked(YES);
-    assert(loginWindow && presentations == 1);
+    assert(controller->loginWindow && presentations == 1);
     MWHeader h = {.kind = MWLoginVideo, .wid = MWLoginID, .epoch = 4, .sequence = 1};
     [controller present:NULL header:h];
     assert(videoFrames == 1);
     h.kind = MWVideo;
     [controller present:NULL header:h];
     assert(videoFrames == 1);
-    [loginWindow close];
+    [controller->loginWindow close];
     [controller applicationDidBecomeActive:activation];
-    assert(presentations == 1 && remoteLocked && waiting);
+    assert(presentations == 1 && controller->remoteLocked && controller->waiting);
     [controller viewLogin:nil];
     assert(presentations == 2);
     [controller receive:@{@"event" : @"unlocked"}];
-    assert(!loginWindow && dismissals == 2 && !waiting && !remoteLocked && nextTry > 0);
+    assert(!controller->loginWindow && dismissals == 2 && !controller->waiting && !controller->remoteLocked && controller->nextTry > 0);
     h.kind = MWLoginVideo;
     [controller present:NULL header:h];
     assert(videoFrames == 1);
-    disconnect();
+    [controller disconnect];
 
     active = NO;
-    connected = YES;
-    linkSession = [Link new];
+    controller->connected = YES;
+    controller->linkSession = [Link new];
     [controller receive:@{@"event" : @"locked", @"loginVideo":@YES, @"loginView" : @YES}];
-    assert(!loginWindow && !connected && waiting);
+    assert(!controller->loginWindow && !controller->connected && controller->waiting);
     active = YES;
     [controller applicationDidBecomeActive:activation];
-    assert(loginWindow && presentations == 3);
+    assert(controller->loginWindow && presentations == 3);
     [controller applicationShouldHandleReopen:(id)app hasVisibleWindows:YES];
-    assert(presentations == 3 && waiting && remoteLocked && !prepared);
+    assert(presentations == 3 && controller->waiting && controller->remoteLocked && !prepared);
     [controller viewLogin:nil];
     assert(presentations == 4 && !prepared);
-    disconnect();
+    [controller disconnect];
 
     localLock = YES;
     locked(YES);
-    assert(!loginWindow && presentations == 4);
-    disconnect();
+    assert(!controller->loginWindow && presentations == 4);
+    [controller disconnect];
 
     localLock = NO;
-    endpoint = [[MWEndpoint alloc] initWithUser:@"tester" source:@"192.0.2.1" address:@"192.0.2.2"];
-    autoUnlock = [[TestOption alloc] initWithDefaults:nil keychain:NULL];
+    controller->endpoint = [[MWEndpoint alloc] initWithUser:@"tester" source:@"192.0.2.1" address:@"192.0.2.2"];
+    controller->autoUnlock = [[TestOption alloc] initWithDefaults:nil keychain:NULL];
     assert(!desktopLaunch(nil, kAEOpenApplication));
-    launchConnection(NO);
-    assert(!linkSession && !waiting && !foregroundConnect);
+    [controller launchConnection:NO];
+    assert(!controller->linkSession && !controller->waiting && !controller->foregroundConnect);
     for (int i = 0; i < 5; i++) {
         active = i != 2;
-        foregroundConnect = i != 1;
-        waiting = YES;
-        linkSession = [TestLink new];
+        controller->foregroundConnect = i != 1;
+        controller->waiting = YES;
+        controller->linkSession = [TestLink new];
         [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@YES, @"holding":@YES,
                               @"ax":@YES, @"sc":@YES, @"loginVideo":@YES, @"loginView":@(i != 4),
                               @"unlockAccount":i == 3 ? @"other" : @"tester"}];
@@ -175,140 +198,140 @@ static void login(void) {
         [controller applicationDidBecomeActive:activation];
         [controller viewLogin:nil];
         assert(prepared == 1);
-        disconnect();
+        [controller disconnect];
     }
-    connected = YES;
-    unlockAccountMatches = YES;
-    linkSession = [TestLink new];
+    controller->connected = YES;
+    controller->unlockAccountMatches = YES;
+    controller->linkSession = [TestLink new];
     [controller receive:@{@"event":@"locked", @"loginVideo":@YES, @"loginView":@YES}];
-    assert(loginWindow && prepared == 1);
-    disconnect();
+    assert(controller->loginWindow && prepared == 1);
+    [controller disconnect];
 
     for (int i = 0; i < 6; i++) {
-        waiting = foregroundConnect = active = YES;
-        linkSession = [TestLink new];
+        controller->waiting = controller->foregroundConnect = active = YES;
+        controller->linkSession = [TestLink new];
         [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@YES, @"holding":@YES,
                               @"ax":@YES, @"sc":@YES, @"loginVideo":@YES, @"loginView":@YES, @"unlockAccount":@"tester"}];
-        loginWindow.autoUnlockConfirmed = i != 1;
+        controller->loginWindow.autoUnlockConfirmed = i != 1;
         [controller receive:@{@"event":@"unlocked"}];
-        assert(!remoteLocked && nextTry && !foregroundConnect);
+        assert(!controller->remoteLocked && controller->nextTry && !controller->foregroundConnect);
         if (i == 2)
-            resumeDeadline = now() - 1;
+            controller->resumeDeadline = now() - 1;
         if (i == 3)
-            resumeBinding = @"changed";
+            controller->resumeBinding = @"changed";
         if (i == 4)
             [controller applicationWillResignActive:
                 [NSNotification notificationWithName:NSApplicationWillResignActiveNotification object:app]];
-        waiting = YES;
-        linkSession = [TestLink new];
+        controller->waiting = YES;
+        controller->linkSession = [TestLink new];
         [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@NO,
                               @"ax":@YES, @"sc":@YES, @"unlockAccount":i == 5 ? @"other" : @"tester"}];
-        assert(connected && !resumeBinding && handoffs == 1);
-        disconnect();
+        assert(controller->connected && !controller->resumeBinding && handoffs == 1);
+        [controller disconnect];
     }
 }
 
 static void windowSync(void) {
     // No real connection, windows or persisted preferences.
-    assert(syncWindows);
+    assert(controller->syncWindows);
     active = YES;
-    waiting = YES;
-    linkSession = [TestLink new];
+    controller->waiting = YES;
+    controller->linkSession = [TestLink new];
     syncChanges = [NSMutableArray array];
     [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@NO, @"windowSync":@YES,
                           @"videoSettings":@YES, @"shareDesktop":@YES, @"allowAudio":@NO,
                           @"sc":@YES, @"ax":@YES}];
-    assert(hostSupportsVideo && [hostPermissions[@"desktop"] boolValue] && ![hostPermissions[@"audio"] boolValue]);
-    assert(connected && hostSupportsSync);
-    twins = [@{@3:[TestMirror new]} mutableCopy];
+    assert(controller->hostSupportsVideo && [controller->hostPermissions[@"desktop"] boolValue] && ![controller->hostPermissions[@"audio"] boolValue]);
+    assert(controller->connected && controller->hostSupportsSync);
+    controller->twins = [@{@3:[TestMirror new]} mutableCopy];
     [controller toggleWindowSync:nil];
-    assert(disabled && !syncWindows && !twins.count && discarded == 1 && connected);
+    assert([controller preference:MWDisableWindowSync] && !controller->syncWindows && !controller->twins.count && discarded == 1 && controller->connected);
     assert([syncChanges isEqual:@[@NO]]);
     // Even a late list from an old host must not recreate a mirror. Desktop
     // keys still need a valid identity from the row or a desktop-only list.
     [controller receive:@{@"event":@"list", @"front":@3,
                           @"rows":@[@{@"id":@3, @"pid":@5, @"rect":@[@0,@0,@300,@200]}]}];
-    assert(!twins.count && [desktopFocus[@"id"] isEqual:@3] && [desktopFocus[@"pid"] isEqual:@5]);
+    assert(!controller->twins.count && [controller->desktopFocus[@"id"] isEqual:@3] && [controller->desktopFocus[@"pid"] isEqual:@5]);
     [controller receive:@{@"event":@"list", @"syncWindows":@NO, @"front":@4, @"focusPID":@7, @"rows":@[]}];
-    assert(!twins.count && [desktopFocus[@"id"] isEqual:@4] && [desktopFocus[@"pid"] isEqual:@7]);
+    assert(!controller->twins.count && [controller->desktopFocus[@"id"] isEqual:@4] && [controller->desktopFocus[@"pid"] isEqual:@7]);
     [controller receive:@{@"event":@"list", @"front":@0, @"rows":@[]}];
-    assert(!desktopFocus && !twins.count);
+    assert(!controller->desktopFocus && !controller->twins.count);
     [controller toggleWindowSync:nil];
-    assert(!disabled && syncWindows && connected && [syncChanges isEqual:(@[@NO,@YES])]);
+    assert(![controller preference:MWDisableWindowSync] && controller->syncWindows && controller->connected && [syncChanges isEqual:(@[@NO,@YES])]);
     [controller receive:@{@"event":@"hostStopped"}];
-    assert(!connected && !waiting && !nextTry && !linkSession && !hostSupportsVideo && !hostPermissions);
+    assert(!controller->connected && !controller->waiting && !controller->nextTry && !controller->linkSession && !controller->hostSupportsVideo && !controller->hostPermissions);
     [controller toggleWindowSync:nil];
-    assert(disabled && !syncWindows && syncChanges.count == 2);
+    assert([controller preference:MWDisableWindowSync] && !controller->syncWindows && syncChanges.count == 2);
     [controller toggleWindowSync:nil];
-    assert(syncWindows && !disabled);
+    assert(controller->syncWindows && ![controller preference:MWDisableWindowSync]);
 }
 static void homeNavigation(void) {
     // A Dock reopen must never initiate a connection, including after a stop.
-    assert(endpoint && homeMode() == MWDisconnected);
+    assert(controller->endpoint && [controller homeMode] == MWDisconnected);
     [controller applicationShouldHandleReopen:(id)app hasVisibleWindows:NO];
-    assert(!linkSession && !waiting && !foregroundConnect && homeMode() == MWDisconnected);
-    nextTry = now() + 9;
-    assert(homeMode() == MWRetrying);
+    assert(!controller->linkSession && !controller->waiting && !controller->foregroundConnect && [controller homeMode] == MWDisconnected);
+    controller->nextTry = now() + 9;
+    assert([controller homeMode] == MWRetrying);
     [controller applicationShouldHandleReopen:(id)app hasVisibleWindows:YES];
-    assert(!linkSession && !waiting && nextTry);
-    nextTry = 0;
-    waiting = YES;
-    assert(homeMode() == MWConnecting);
-    remoteLocked = YES;
-    assert(homeMode() == MWLocked);
-    canViewLogin = YES;
-    assert(homeMode() == MWCanViewLogin);
-    canViewLogin = remoteLocked = waiting = NO;
-    connected = YES;
-    linkSession = [TestLink new];
-    Link *same = linkSession;
+    assert(!controller->linkSession && !controller->waiting && controller->nextTry);
+    controller->nextTry = 0;
+    controller->waiting = YES;
+    assert([controller homeMode] == MWConnecting);
+    controller->remoteLocked = YES;
+    assert([controller homeMode] == MWLocked);
+    controller->canViewLogin = YES;
+    assert([controller homeMode] == MWCanViewLogin);
+    controller->canViewLogin = controller->remoteLocked = controller->waiting = NO;
+    controller->connected = YES;
+    controller->linkSession = [TestLink new];
+    Link *same = controller->linkSession;
     [controller applicationShouldHandleReopen:(id)app hasVisibleWindows:NO];
-    assert(linkSession == same && homeMode() == MWDiscovering);
-    latestSeq = 1;
-    assert(homeMode() == MWNoWindows);
-    syncWindows = NO;
-    assert(homeMode() == MWNoDesktop);
-    assert(!roundTrip(5));
-    pingSent(5);
-    pongReceived(5.003);
-    assert(roundTrip(6) && fabs(heartbeat.rtt - 3.) < .001);
-    assert(!roundTrip(10));
-    pingSent(11);
-    pingSent(13);
-    pongReceived(13.01);
-    assert(!roundTrip(13.02));
-    pingSent(14);
-    pongReceived(14.005);
-    assert(roundTrip(14.1));
-    disconnect();
-    assert(!roundTrip(14.2));
-    endpoint = nil;
-    assert(homeMode() == MWNeedsEndpoint);
+    assert(controller->linkSession == same && [controller homeMode] == MWDiscovering);
+    controller->latestSeq = 1;
+    assert([controller homeMode] == MWNoWindows);
+    controller->syncWindows = NO;
+    assert([controller homeMode] == MWNoDesktop);
+    assert(![controller roundTrip:5]);
+    [controller pingSent:5];
+    [controller pongReceived:5.003];
+    assert([controller roundTrip:6] && fabs(controller->heartbeat.rtt - 3.) < .001);
+    assert(![controller roundTrip:10]);
+    [controller pingSent:11];
+    [controller pingSent:13];
+    [controller pongReceived:13.01];
+    assert(![controller roundTrip:13.02]);
+    [controller pingSent:14];
+    [controller pongReceived:14.005];
+    assert([controller roundTrip:14.1]);
+    [controller disconnect];
+    assert(![controller roundTrip:14.2]);
+    controller->endpoint = nil;
+    assert([controller homeMode] == MWNeedsEndpoint);
 }
 static void backgroundDesktop(void) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
     assert(!NSApp.active);
-    active = syncWindows = NO;
-    connected = YES;
-    endpoint = [[MWEndpoint alloc] initWithUser:@"studio" source:@"192.0.2.1" address:@"192.0.2.2"];
+    active = controller->syncWindows = NO;
+    controller->connected = YES;
+    controller->endpoint = [[MWEndpoint alloc] initWithUser:@"studio" source:@"192.0.2.1" address:@"192.0.2.2"];
     status = [[MWConnectionPanel alloc] initWithTarget:controller];
     TestLink *stub = [TestLink new];
-    linkSession = stub;
+    controller->linkSession = stub;
     NSDictionary *catalog = @{@"event":@"list", @"seq":@1, @"syncWindows":@NO,
                                @"desktop":@{@"display":@1, @"rect":@[@0, @0, @2560, @1440]}};
     [controller receive:catalog];
-    if (MWPreference(MWManualDesktop)) {
-        assert(homeMode() == MWDesktopClosed && !stub.selection);
+    if ([controller preference:MWManualDesktop]) {
+        assert([controller homeMode] == MWDesktopClosed && !stub.selection);
         [controller connect:nil];
     }
-    Twin *first = desktopWindow();
+    Twin *first = [controller->desktopView desktopWindow];
     NSDictionary *request = stub.selection;
     uint32_t token = [request[@"token"] unsignedIntValue];
     assert(first.desktop && token && [request[@"mode"] intValue] == MWViewPreview);
-    displayStatus();
+    [controller displayStatus];
     NSButton *action = [status valueForKey:@"primary"];
-    assert(homeMode() == MWDesktopStarting && !action.enabled);
+    assert([controller homeMode] == MWDesktopStarting && !action.enabled);
 
     NSBitmapImageRep *image = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:32 pixelsHigh:18
         bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
@@ -317,34 +340,147 @@ static void backgroundDesktop(void) {
     NSData *preview = [image representationUsingType:NSBitmapImageFileTypeJPEG properties:@{}];
     MWHeader h = {.kind=MWPreview, .wid=MWDesktopID, .epoch=token + 1};
     [controller preview:preview header:h];
-    position();
-    assert(!first.ready && !first.visible && homeMode() == MWDesktopStarting);
+    [controller position];
+    assert(!first.ready && !first.visible && [controller homeMode] == MWDesktopStarting);
     h.epoch = token;
     [controller preview:preview header:h];
-    position();
-    assert(first.ready && first.visible && homeMode() == MWDesktopOpen);
+    [controller position];
+    assert(first.ready && first.visible && [controller homeMode] == MWDesktopOpen);
     assert(action.enabled && [action.title isEqual:@"返回桌面"]);
-    assert(!first.keyWindow && !NSApp.active && !first.changing && !desktopLive());
-    assert(!(first.styleMask & NSWindowStyleMaskFullScreen) && !desktopNeedsForeground());
-    assert(!desktopReadyForInput(nil) && stub.selection == request);
+    assert(!first.keyWindow && !NSApp.active && !first.changing && ![controller->desktopView desktopLive]);
+    assert(!(first.styleMask & NSWindowStyleMaskFullScreen) && ![controller->desktopView desktopNeedsForeground]);
+    assert(![controller->desktopView desktopReadyForInput:nil] && stub.selection == request);
     [controller receive:catalog];
-    position();
-    assert(first == desktopWindow() && !first.keyWindow && stub.selection == request);
+    [controller position];
+    assert(first == [controller->desktopView desktopWindow] && !first.keyWindow && stub.selection == request);
+    // A second display can have an identical display id, window id and token.
+    TestController *other = [TestController new];
+    other->connected = YES;
+    other->syncWindows = NO;
+    TestLink *peer = [TestLink new];
+    other->linkSession = peer;
+    [other receive:catalog];
+    if ([other preference:MWManualDesktop])
+        [other.desktopView showDesktop];
+    Twin *second = other.desktopView.desktopWindow;
+    assert(second && second != first && second.session == other && first.session == controller);
+    assert([peer.selection[@"token"] unsignedIntValue] == token);
+    assert(!second.ready);
+    [other preview:preview header:h];
+    [other position];
+    assert(second.ready && second.visible && !second.keyWindow && !other.isSelected);
+    [other disconnect];
+    assert(!other.desktopView.desktopWindow && controller.desktopView.desktopWindow == first && first.ready);
     [first close];
-    assert(homeMode() == MWDesktopClosed && [stub.selection[@"mode"] intValue] == MWViewOff);
+    assert([controller homeMode] == MWDesktopClosed && [stub.selection[@"mode"] intValue] == MWViewOff);
     [controller receive:catalog];
     [controller preview:preview header:h];
-    position();
-    assert(!desktopWindow() && connected && linkSession == stub);
+    [controller position];
+    assert(![controller->desktopView desktopWindow] && controller->connected && controller->linkSession == stub);
     [controller connect:nil];
     [controller preview:preview header:h];
-    position();
-    assert(desktopWindow() != first && !desktopWindow().ready && !desktopWindow().visible);
-    disconnect();
-    assert(!desktopWindow() && !linkSession);
+    [controller position];
+    assert([controller->desktopView desktopWindow] != first && ![controller->desktopView desktopWindow].ready && ![controller->desktopView desktopWindow].visible);
+    [controller disconnect];
+    assert(![controller->desktopView desktopWindow] && !controller->linkSession);
     [status close];
     status = nil;
     puts("OK: background desktop first frame, home action, no focus or input, close and stale previews.");
+}
+
+static TestMirror *attachMirror(Controller *session, TestLink *link) {
+    session->waiting = YES;
+    session->linkSession = link;
+    session->laneEpoch = 3;
+    session->latestSeq = 9;
+    session->endpoint = [[MWEndpoint alloc] initWithUser:@"sample" source:@"192.0.2.1"
+                                                address:session.isSelected ? @"192.0.2.2" : @"192.0.2.3"];
+    [session receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"sc":@YES, @"ax":@YES, @"visibility":@YES,
+                       @"windowSync":@YES, @"transfer":@(MWTransferText | MWTransferFiles), @"lockOnExit":@YES}];
+    assert(session->connected && session->supportsVisibility);
+    TestMirror *w = [TestMirror new];
+    w.session = session;
+    w.row = @{@"id":@7, @"pid":@9, @"ax":@YES};
+    w.ready = w.keyWindow = w.currentFrame = YES;
+    w.seen = session->live = now();
+    session->front = @7;
+    session->twins = [@{@7:w} mutableCopy];
+    return w;
+}
+
+static void multiSession(void) {
+    Controller *first = controller = [TestController new];
+    Controller *second = [TestController new];
+    active = YES;
+    TestLink *a = [TestLink new], *b = [TestLink new];
+    TestMirror *one = attachMirror(first, a), *two = attachMirror(second, b);
+    assert(!first->sentBackground && second->sentBackground);
+    assert([b.messages.lastObject[@"background"] isEqual:@YES]);
+    assert(authorized((Twin *)one) && !authorized((Twin *)two));
+    assert(![first command:(Twin *)two op:@"move" data:nil]);
+    assert(command((Twin *)one, @"move", nil) && [a.messages.lastObject[@"op"] isEqual:@"move"]);
+    first->armed = (Twin *)one;
+    // The real transfer toggle additionally requires an unlocked console.
+    // Keep this isolation test deterministic on a headless CI runner.
+    assert(first.transfers.selected && !second.transfers.selected && (first.transfers.available & MWTransferText));
+    first.transfers.enabled = MWTransferText;
+    assert(first.transfers.enabled == MWTransferText && !second.transfers.enabled);
+    [second activateSession];
+    assert(!first->armed && [a.messages[a.messages.count-2][@"op"] isEqual:@"release"]);
+    assert([a.messages.lastObject[@"background"] isEqual:@YES]);
+    assert(!first.transfers.selected && second.transfers.selected && !second.transfers.enabled);
+    assert(!authorized((Twin *)one) && !authorized((Twin *)two));
+    NSString *ticket = b.messages.lastObject[@"token"];
+    assert(ticket.length == 36 && !second->sentBackground);
+    [second receive:@{@"event":@"visibility", @"token":@"expired"}];
+    assert(second->visibilityTicket);
+    [second receive:@{@"event":@"visibility", @"token":ticket}];
+    assert(!second->visibilityTicket && !authorized((Twin *)two));
+    [second preview:nil header:(MWHeader){.wid=7,.epoch=9}];
+    [second present:NULL header:(MWHeader){.kind=MWVideo,.wid=7,.epoch=3}];
+    assert(!two.frames);
+    [second preview:nil header:(MWHeader){.wid=7,.epoch=10}];
+    assert(two.frames == 1 && authorized((Twin *)two) && !authorized((Twin *)one));
+    assert(command((Twin *)two, @"move", nil) && [b.messages.lastObject[@"op"] isEqual:@"move"]);
+    [first linkFailed:@"Synthetic interruption"];
+    assert(first->nextTry && !first->linkSession && second->linkSession == b && authorized((Twin *)two));
+    [first disconnect];
+    [second stop:nil];
+    assert(!second->connected && !second->lockDeadline && ![b.messages.lastObject[@"op"] isEqual:@"lockAndDisconnect"]);
+
+    // Losing selection closes the login viewer and cannot resume a countdown.
+    int before = prepared;
+    second->autoUnlock = [[TestOption alloc] initWithDefaults:nil keychain:NULL];
+    second->linkSession = [TestLink new];
+    second->waiting = second->foregroundConnect = YES;
+    [second receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@YES, @"holding":@YES,
+                      @"sc":@YES, @"ax":@YES, @"loginVideo":@YES, @"loginView":@YES, @"unlockAccount":@"sample"}];
+    assert(second->loginWindow && prepared == before+1);
+    [first activateSession];
+    assert(!second->loginWindow && !second->foregroundConnect && second->remoteLocked);
+    [second viewLogin:nil];
+    assert(!second->loginWindow);
+    [second activateSession];
+    [second viewLogin:nil];
+    assert(second->loginWindow && prepared == before+1);
+    [second disconnect];
+
+    // Only an explicit user disconnect on the opted-in session can request a lock.
+    [second.defaults setBool:YES forKey:MWLockWhenClosing];
+    TestLink *opted = [TestLink new];
+    attachMirror(second, opted);
+    [second stop:nil];
+    [second stop:nil];
+    assert(second->lockDeadline && opted.messages.count == 1 && [opted.messages.firstObject[@"op"] isEqual:@"lockAndDisconnect"]);
+    [second receive:@{@"event":@"lockResult", @"locked":@YES}];
+    assert(!second->connected && !second->lockDeadline && !second->nextTry);
+    attachMirror(second, opted);
+    localLock = YES;
+    [second tick];
+    localLock = NO;
+    assert(!second->connected && second->paused && opted.messages.count == 1);
+    controller = [TestController new];
+    puts("OK: concurrent peers with identical window ids, stale frames, focus, transfers, lock and isolated reconnect.");
 }
 
 static void windows(void) {
@@ -365,6 +501,7 @@ int main(void) {
         login();
         windowSync();
         homeNavigation();
+        multiSession();
         windows();
         if ([NSUserDefaults.standardUserDefaults boolForKey:@"TestDesktopAppKit"])
             backgroundDesktop();

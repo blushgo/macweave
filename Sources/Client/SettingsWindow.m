@@ -72,6 +72,10 @@ static NSTextField *valueLabel(NSString *value) {
 - (BOOL)flag:(NSString *)name { return [_model[name] boolValue]; }
 - (NSView *)toggle:(NSString *)title help:(NSString *)help key:(NSString *)key tag:(MWSetting)tag {
     NSSwitch *control = MWFormSwitch([self flag:key], _target, @selector(changeSetting:));
+    if (tag == MWLockOnExit)
+        control.enabled = ![_model[@"lockAvailable"] isEqual:@NO];
+    if (tag == MWLaunch)
+        control.enabled = ![_model[@"primary"] isEqual:@NO];
     control.tag = tag;
     return MWFormRow(title, help, control);
 }
@@ -92,7 +96,7 @@ static NSTextField *valueLabel(NSString *value) {
 }
 - (NSArray *)generalPage {
     NSButton *edit = MWFormButton(@"连接设置…", _target, @selector(settings:));
-    edit.enabled = ![self flag:@"connected"] && ![self flag:@"waiting"];
+    edit.enabled = ![_model[@"canEdit"] isEqual:@NO] && ![self flag:@"connected"] && ![self flag:@"waiting"];
     NSButton *unlock = MWFormButton([self flag:@"enrolled"] ? @"管理…" : @"设置…", _target, @selector(editUnlock:));
     unlock.enabled = [self flag:@"enrolled"] || [self flag:@"canEnroll"];
     NSString *reason = [self flag:@"unlock"] ? @"已开启。主动连接并确认目标后，倒计时 3 秒再提交。"
@@ -102,11 +106,14 @@ static NSTextField *valueLabel(NSString *value) {
     return @[
         MWGroup(@"远程 Mac", @[
             MWFormRow(_model[@"peer"] ?: @"尚未设置连接", edit.enabled ? @"使用已配对的 SSH 账号。" : @"断开连接后可编辑地址和用户名。", edit),
-            MWFormRow(_model[@"state"] ?: @"未连接", @"断开连接不会锁定远程 Mac。", MWFormButton(@"主窗口", _target, @selector(status:)))
+            MWFormRow(_model[@"state"] ?: @"未连接", @"关闭桌面会保留连接。", MWFormButton(@"主窗口", _target, @selector(status:)))
         ]),
         MWGroup(@"连接行为", @[
-            [self toggle:@"打开 MacWeave 时连接" help:@"关闭后，需手动点击「连接远程 Mac」。" key:@"launch" tag:MWLaunch],
-            MWFormRow(@"连接时自动解锁", reason, unlock)
+            [self toggle:@"打开 MacWeave 时连接" help:@"仅默认设备可在启动时连接。其他设备需手动连接。" key:@"launch" tag:MWLaunch],
+            MWFormRow(@"连接时自动解锁", reason, unlock),
+            [self toggle:@"主动断开时锁定远程 Mac"
+                    help:[_model[@"lockAvailable"] isEqual:@NO] ? @"当前 Host 不支持此操作。" : @"只在点击断开连接时请求锁定。掉线和退出应用不会触发。"
+                     key:@"lockOnExit" tag:MWLockOnExit]
         ])
     ];
 }

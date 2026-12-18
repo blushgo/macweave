@@ -1,13 +1,16 @@
 #pragma once
 #import "Link.h"
 
-void MWTransferStart(Link *link, id capabilities);
-void MWTransferStop(void);
-void MWTransferMenu(NSMenu *menu);
-BOOL MWTransferBusy(void);
-NSUInteger MWTransferAvailable(void);
-NSUInteger MWTransferEnabled(void);
-void MWToggleTransfer(NSUInteger kind);
-void MWTransferReceive(NSDictionary *event);
-BOOL MWTransferAcceptsDrop(void);
-BOOL MWTransferDrop(NSWindow *window, NSURL *url);
+@interface MWTransferUI : NSObject
+@property(weak) Link *link;
+@property(copy) NSString *peer;
+@property(nonatomic) BOOL selected;
+@property(readonly) BOOL acceptsDrop;
+- (void)toggleKind:(NSUInteger)kind;
+@property NSUInteger available, enabled;
+@property(copy) NSString *token;
+- (void)menu:(NSMenu *)menu;
+- (void)stop;
+- (BOOL)sendFile:(NSURL *)url inWindow:(NSWindow *)window;
+- (void)receive:(NSDictionary *)event;
+@end

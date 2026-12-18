@@ -8,7 +8,9 @@
 - 连接前关闭敏感窗口。窗口最小化、切到其他空间或放到后台均不能替代访问控制。
 - 远端锁屏会暂停同步，已验证的客户端可以保持连接并在解锁后自动恢复。若希望解锁后仍停止共享，请在本机点击「断开连接」或退出客户端。
 - 客户端绑定指定的本机 IPv4 地址。实际网络路径由系统路由决定。填写雷雳网桥地址后，仍应在系统中确认所用接口。
-- 需要停止共享时，从客户端或发送端菜单栏的 MacWeave 断开。断开不会锁定远端 Mac。若要撤销后续访问，移除发送端的录屏和辅助功能权限，并检查该 SSH 账户的授权密钥。
+- 需要停止共享时，从客户端或发送端菜单栏的 MacWeave 断开。默认断开时不会锁定远端 Mac。若开启「主动断开时锁定远程 Mac」，在客户端手动断开后请检查锁定结果。掉线、退出应用及 Host 主动停止均不请求锁定。若要撤销后续访问，移除发送端的录屏和辅助功能权限，并检查该 SSH 账户的授权密钥。
+
+主动查找会通过 Bonjour 浏览本地网络上的 SSH 服务。服务名和地址只用于选择。设备名称和控制端自报名称均不能证明身份。连接仍需校验主机密钥。多台设备可同时保持连接，后台也会接收预览。要停止某一台的共享，请断开它。切换设备会取消旧设备的自动解锁倒计时和未完成的传送，已发送的数据无法撤回。
 
 ## 锁屏交互
 
@@ -42,7 +44,7 @@ Host 中的排除列表按完整 Bundle ID 匹配，忽略大小写。非空时�
 
 简体拼音的候选条也可能包含个人信息。输入时，发送端会单独发送与当前应用匹配的小型浮动窗口画面。匹配依赖系统窗口层级和位置，同一应用的相似浮层也可能被识别为候选条。
 
-连接文件只包含用户名和两个 IPv4 地址。共享开关、排除列表和程序坞偏好分别保留在各自 Mac 的用户设置中。应用没有保存会话画面、菜单或按键的功能，不新增网络监听端口，也不安装登录项。系统级日志、崩溃报告和其他应用的行为不由 MacWeave 控制。
+设备列表保存本地标识、显示名称、账户短名称、两端 IPv4、收藏顺序和默认设备。原有单设备文件保留以便回退。客户端经 SSH 发送本机主机名供 Host 在菜单栏显示。共享开关、排除列表和程序坞偏好分别保留在各自 Mac 的用户设置中。应用没有保存会话画面、菜单或按键的功能，不新增网络监听端口，也不安装登录项。系统级日志、崩溃报告和其他应用的行为不由 MacWeave 控制。
 
 ## Sharing the desktop
 
@@ -52,7 +54,7 @@ Window sync is a viewer preference. Updated peers stop sending individual window
 
 ## Before connecting
 
-Dock entries use temporary copies of signed local helpers named after the remote application and user. Document titles are excluded from these filenames. The viewer handles remote icon pixels in memory. The copies are removed on exit, though system history can retain names and a forced shutdown can leave temporary files.
+Dock entries use temporary copies of signed local helpers named after the remote application and device. Document titles are excluded from these filenames. The viewer handles remote icon pixels in memory. The copies are removed on exit, though system history can retain names and a forced shutdown can leave temporary files.
 
 The optional [display login script](docs/headless-display.md#english) installs a per-user LaunchAgent only when explicitly enabled. It starts the virtual display owner without starting a remote session.
 
@@ -62,9 +64,11 @@ Host exclusions match bundle IDs exactly, ignoring case. Reconnect to apply chan
 
 The session includes pixels, window titles, geometry, menus, focus, pointer and keyboard events. Preview-only windows can still expose content. During Simplified Pinyin input, the host also sends images of the candidate strip. Another small panel from the same app with matching geometry and window level could appear there. The app does not record session contents, install a login item or start an additional network listener. Binding a source address does not enforce a physical network route. To revoke access, review both macOS permissions and authorized SSH keys.
 
+Nearby search browses local Bonjour SSH services on demand. A service name or a viewer-reported host name is only a label. Verify SSH host keys independently. The device list stores display names, account names, IPs, local identifiers, order, favorites and the default device. Background sessions still receive previews. Disconnect to stop sharing.
+
 ## When the host locks
 
-An authenticated viewer can wait while the host is locked. Sharing pauses on lock and resumes automatically after unlock. Disconnect from either end or quit the viewer to prevent automatic resumption. Disconnecting does not lock the host.
+An authenticated viewer can wait while the host is locked. Sharing pauses on lock and resumes automatically after unlock. Disconnect from either end or quit the viewer to prevent automatic resumption. Manual disconnect can optionally request a lock if desktop sharing and lock interaction are allowed. This is off by default. Check the result before relying on it.
 
 Lock screen viewing and keyboard control require a separate host opt-in, desktop sharing and an empty exclusions list. With those settings, the connected client requests a filtered HEVC stream of the system login process while its lock window is in the foreground. Both peers must advertise lock video support. The host checks the capture time and the client waits for a matching or newer frame in the same stream before enabling input. Losing focus clears the video and retires queued input. This can wake the display and show account information and lock messages. The initial foreground wake holds off idle display sleep for at most 20 seconds. Closing the viewer, losing focus or ending the view releases this hold early. Video refreshes do not renew it. Background clients wait until activated. Manual keyboard forwarding requires a separate action. Authentication remains with macOS.
 

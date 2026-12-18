@@ -47,6 +47,7 @@ static SCDisplay *screenFor(CGRect r, NSArray *displays) {
 // The main queue owns mode changes. The SSH writer also checks the mode
 // before sending any queued per-window video or preview.
 static atomic_bool syncing;
+static BOOL background;
 BOOL syncingWindows(void) {
     return syncing;
 }
@@ -234,7 +235,7 @@ static void update(NSDictionary *result) {
                             !targetFocused(audioPID.intValue, f.unsignedIntValue)))
         stopAudio();
     [desktop update:result[@"content"] lane:lane];
-    if (syncing && desktop.mode != MWViewLive)
+    if (!background && syncing && desktop.mode != MWViewLive)
         [lane follow:windows[f] scale:2];
     NSDictionary *stats = lane.stats;
     unsigned drops = [stats[@"dropped"] unsignedIntValue];
@@ -262,7 +263,7 @@ static void update(NSDictionary *result) {
         @"extra" : @(extraDisplays())
     });
     pid_t p = [indexed[currentID][@"pid"] intValue];
-    if (syncing && p > 1 && !reading && now() - lastMenu > 1) {
+    if (!background && syncing && p > 1 && !reading && now() - lastMenu > 1) {
         lastMenu = now();
         reading = YES;
         NSNumber *who = currentID;
@@ -302,6 +303,7 @@ static void scan(void) {
                                  }];
 }
 void startCatalog(BOOL syncWindows, NSDictionary *profile) {
+    background = NO;
     syncing = syncWindows;
     lane = [VideoLane new];
     lane.profile = MWValidVideoProfile(profile) ? profile : MWDefaultVideoProfile();
@@ -349,6 +351,22 @@ void request(NSDictionary *d) {
     NSString *t = d[@"op"];
     if (!lane || ![t isKindOfClass:NSString.class])
         return;
+    if ([t isEqual:@"visibility"]) {
+        NSNumber *value = d[@"background"];
+        if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID() ||
+            background == value.boolValue)
+            return;
+        background = value.boolValue;
+        if (background) {
+            releaseInput();
+            stopAudio();
+            [desktop demote];
+            [lane stop];
+            warmID = warmPID = nil;
+        }
+        scan();
+        return;
+    }
     if ([t isEqual:@"videoProfile"]) {
         NSDictionary *profile = d[@"profile"];
         if (MWValidVideoProfile(profile) && ![lane.profile isEqual:profile]) {
@@ -394,12 +412,16 @@ void request(NSDictionary *d) {
         return;
     }
     if ([t isEqual:@"view"]) {
+        if (background && [d[@"mode"] isEqual:@(MWViewLive)])
+            return;
         if ([d[@"mode"] isEqual:@(MWViewLive)])
             stopAudio();
         [desktop select:d lane:lane];
         scan();
         return;
     }
+    if (background && ![t isEqual:@"dockIcon"])
+        return;
     if ([t isEqual:@"desktopInput"]) {
         [desktop input:d focused:currentID row:byID[currentID] window:refs[currentID]];
         return;

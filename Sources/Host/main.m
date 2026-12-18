@@ -9,6 +9,33 @@
 #import "Login.h"
 #import "LoginScreen.h"
 #import "HostSettings.h"
+#import <dlfcn.h>
+
+NSString *MWViewerLabel;
+// A viewer label is for display only. Authentication belongs to SSH.
+static NSString *viewerLabel(id value) {
+    if (![value isKindOfClass:NSString.class] || [value length] > 64 ||
+        [value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+        [value rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound)
+        return nil;
+    return [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+}
+
+// Optional on macOS. Do not synthesize global keyboard shortcuts or invoke
+// shell commands if the session lock facility is missing.
+typedef int (*MWLockFunction)(void);
+#ifndef MWLockProvider
+static MWLockFunction MWLockProvider(void) {
+    static MWLockFunction lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *framework = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_LAZY);
+        if (framework)
+            lock = dlsym(framework, "SACLockScreenImmediate");
+    });
+    return lock;
+}
+#endif
 
 NSSet<NSString *> *MWExclusions;
 BOOL MWDesktopAllowed, MWAudioAllowed;
@@ -151,6 +178,7 @@ static void handle(NSDictionary *d) {
         canWait = [d[@"waitForUnlock"] isEqual:@YES];
         allowLogin = canWait && [d[@"loginView"] isEqual:@YES] && [d[@"loginVideo"] isEqual:@YES] &&
                      [NSUserDefaults.standardUserDefaults boolForKey:MWAllowLogin];
+        MWViewerLabel = viewerLabel(d[@"viewer"]);
         phase = beginSession(sc && ax, lock < 0, locked, canWait);
         enqueue(message(@{
             @"event" : @"hello",
@@ -162,6 +190,8 @@ static void handle(NSDictionary *d) {
             @"transfer" : @(phase == MWStreaming ? allowedTransfers() : 0),
             @"windowSync" : @YES,
             @"videoSettings" : @YES,
+            @"visibility" : @YES,
+            @"lockOnExit" : @(phase == MWStreaming && loginEnabled() && MWLockProvider() != NULL),
             @"shareDesktop" : @(MWDesktopAllowed),
             @"allowAudio" : @(MWAudioAllowed),
             @"appAudio" : @(phase == MWStreaming && MWAudioAllowed),
@@ -192,6 +222,21 @@ static void handle(NSDictionary *d) {
     checkSession();
     if (phase != MWStreaming && phase != MWWaitingForUnlock)
         return;
+    if ([op isEqual:@"lockAndDisconnect"]) {
+        if (phase != MWStreaming)
+            return;
+        MWLockFunction lockNow = loginEnabled() ? MWLockProvider() : NULL;
+        phase = MWRefused;
+        stopSharing();
+        if (lockNow && AXIsProcessTrusted() && CGPreflightScreenCaptureAccess())
+            lockNow();
+        // A request is not proof. Report the actual session flag before closing.
+        later(.8, ^{
+            enqueue(message(@{@"event":@"lockResult", @"locked":@(isLocked())}), MWStatus);
+            later(.4, ^{ finish(); });
+        });
+        return;
+    }
     if ([op isEqual:@"unlockHandoff"]) {
         if (phase == MWStreaming && now() < handoffDeadline && loginEnabled() &&
             AXIsProcessTrusted() && CGPreflightScreenCaptureAccess())
@@ -233,6 +278,9 @@ static void handle(NSDictionary *d) {
     if (phase == MWStreaming) {
         BOOL previous = syncingWindows();
         request(d);
+        if ([op isEqual:@"visibility"] && [d[@"background"] isEqual:@NO] &&
+            [d[@"token"] isKindOfClass:NSString.class] && [d[@"token"] length] == 36)
+            enqueue(message(@{@"event":@"visibility", @"token":d[@"token"]}), MWStatus);
         if (previous != syncingWindows())
             showHostStatus();
     }
