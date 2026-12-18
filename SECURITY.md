@@ -16,6 +16,8 @@
 
 会话通过系统 OpenSSH 传输窗口画面、标题、布局、菜单、焦点信息和交互事件。客户端发送物理按键、修饰键及指针事件。标记为「仅预览」的窗口仍可能有画面。应用尝试遮蔽能识别的最近项目与服务子菜单，无法覆盖所有语言和自定义菜单。
 
+简体拼音的候选条也可能包含个人信息。输入时，发送端会单独发送与当前应用匹配的小型浮动窗口画面。匹配依赖系统窗口层级和位置，同一应用的相似浮层也可能被识别为候选条。
+
 本机配置只包含用户名和两个 IPv4 地址。应用没有保存会话画面、菜单或按键的功能，不新增网络监听端口，也不安装登录项。系统级日志、崩溃报告和其他应用的行为不由 MacWeave 控制。
 
 ## Before connecting
@@ -24,7 +26,7 @@ The optional [display login script](docs/headless-display.md#english) installs a
 
 Use MacWeave only on machines you own or have permission to control. Screen Recording and Accessibility are powerful, session-wide grants. **A user with SSH access to the authorized account may be able to start the host.** There is no second pairing step or per-app sharing list. Limit SSH access, verify host keys and close sensitive windows before connecting.
 
-The session includes pixels, window titles, geometry, menus, focus, pointer and keyboard events. Preview-only windows can still expose content. The app does not record session contents, install a login item or start an additional network listener. Binding a source address does not enforce a physical network route. To revoke access, review both macOS permissions and authorized SSH keys.
+The session includes pixels, window titles, geometry, menus, focus, pointer and keyboard events. Preview-only windows can still expose content. During Simplified Pinyin input, the host also sends images of the candidate strip. Another small panel from the same app with matching geometry and window level could appear there. The app does not record session contents, install a login item or start an additional network listener. Binding a source address does not enforce a physical network route. To revoke access, review both macOS permissions and authorized SSH keys.
 
 ## When the host locks
 

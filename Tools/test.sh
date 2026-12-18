@@ -11,6 +11,8 @@ xcrun clang "${flags[@]}" "${libs[@]}" Tests/SessionTests.m -o build/SessionTest
 build/SessionTests
 xcrun clang "${flags[@]}" "${libs[@]}" Tests/WireTests.m -o build/WireTests
 build/WireTests
+xcrun clang "${flags[@]}" "${libs[@]}" Tests/CompositionTests.m -o build/CompositionTests
+build/CompositionTests
 xcrun clang "${flags[@]}" "${libs[@]}" Tests/ConnectionTests.m Sources/Client/Endpoint.m \
   Sources/Host/Bridge.m -o build/ConnectionTests
 build/ConnectionTests
