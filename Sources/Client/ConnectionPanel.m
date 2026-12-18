@@ -74,8 +74,14 @@
     hint.stringValue = message;
     settings.hidden = connected || waiting || needsSetup;
     primary.title = connected ? @"返回窗口" : needsSetup ? @"设置连接…" : @"连接远程 Mac";
+    primary.action = @selector(connect:);
     primary.enabled = !waiting;
     secondary.title = (connected || waiting || retrying) ? @"断开连接" : @"退出";
+}
+- (void)offerLogin {
+    primary.title = @"查看锁屏";
+    primary.action = @selector(viewLogin:);
+    primary.enabled = YES;
 }
 
 - (MWEndpoint *)editEndpoint:(MWEndpoint *)current {

@@ -6,6 +6,8 @@
 #import "Session.h"
 #import "TransferServer.h"
 #import "TransferPasteboard.h"
+#import "Login.h"
+#import "LoginScreen.h"
 
 NSSet<NSString *> *MWExclusions;
 BOOL MWDesktopAllowed, MWAudioAllowed;
@@ -36,23 +38,34 @@ static atomic_bool ended;
 static double heartbeat;
 static _Atomic(MWSessionPhase) phase;
 static BOOL canWait;
+static BOOL allowLogin;
+static MWLoginScreen *loginScreen;
+static BOOL loginEnabled(void) {
+    return allowLogin && MWDesktopAllowed && [NSUserDefaults.standardUserDefaults boolForKey:MWAllowLogin];
+}
 BOOL congested(void) {
     return phase != MWStreaming || queued > 5 * 1024 * 1024 || ended;
 }
-static BOOL enqueue(NSData *data, BOOL status) {
-    if (ended || (!status && (phase != MWStreaming || queued > 10 * 1024 * 1024)) || !data.length || output < 0)
+typedef NS_ENUM(int, MWDelivery) { MWStatus, MWDesktopData, MWLoginData };
+static BOOL deliverable(MWDelivery kind) {
+    return kind == MWStatus || (kind == MWDesktopData && phase == MWStreaming) ||
+           (kind == MWLoginData && phase == MWWaitingForUnlock);
+}
+static BOOL enqueue(NSData *data, MWDelivery kind) {
+    if (ended || !deliverable(kind) || (kind != MWStatus && queued > 10 * 1024 * 1024) ||
+        !data.length || output < 0)
         return NO;
     atomic_fetch_add(&queued, (int)data.length);
     dispatch_async(writer, ^{
         // Discard queued frames and catalog events when the screen locks.
-        if (!ended && (status || phase == MWStreaming) && !ioWrite(output, data.bytes, data.length))
+        if (!ended && deliverable(kind) && !ioWrite(output, data.bytes, data.length))
             ended = YES;
         atomic_fetch_sub(&queued, (int)data.length);
     });
     return YES;
 }
 BOOL sendPacket(NSData *data) {
-    return enqueue(data, NO);
+    return enqueue(data, MWDesktopData);
 }
 void notifyClient(NSDictionary *d) {
     sendPacket(message(d));
@@ -65,6 +78,7 @@ static void stopSharing(void) {
 }
 static void finish(void) {
     ended = YES;
+    loginScreen = nil;
     stopSharing();
     [NSApp terminate:nil];
 }
@@ -76,13 +90,14 @@ static void checkSession(void) {
     if (next == previous)
         return;
     phase = next;
+    loginScreen = nil;
     if (next == MWRefused) {
         finish();
     } else if (next == MWWaitingForUnlock) {
         stopSharing();
-        enqueue(message(@{@"event" : @"locked"}), YES);
+        enqueue(message(@{@"event" : @"locked", @"loginView" : @(loginEnabled())}), MWStatus);
     } else {
-        enqueue(message(@{@"event" : @"unlocked"}), YES);
+        enqueue(message(@{@"event" : @"unlocked"}), MWStatus);
         // The viewer closes this channel on receipt. Bound the wait if it stalls.
         later(3, ^{
             finish();
@@ -101,6 +116,8 @@ static void handle(NSDictionary *d) {
         BOOL sc = CGPreflightScreenCaptureAccess(), ax = AXIsProcessTrusted(), locked = isLocked();
         int lock = claimSession();
         canWait = [d[@"waitForUnlock"] isEqual:@YES];
+        allowLogin = canWait && [d[@"loginView"] isEqual:@YES] &&
+                     [NSUserDefaults.standardUserDefaults boolForKey:MWAllowLogin];
         phase = beginSession(sc && ax, lock < 0, locked, canWait);
         enqueue(message(@{
             @"event" : @"hello",
@@ -111,8 +128,9 @@ static void handle(NSDictionary *d) {
             @"busy" : @(lock < 0),
             @"transfer" : @(phase == MWStreaming ? allowedTransfers() : 0),
             @"appAudio" : @(phase == MWStreaming && MWAudioAllowed),
-            @"holding" : @(phase == MWWaitingForUnlock)
-        }), YES);
+            @"holding" : @(phase == MWWaitingForUnlock),
+            @"loginView" : @(phase == MWWaitingForUnlock && loginEnabled())
+        }), MWStatus);
         if (phase == MWRefused) {
             later(.3, ^{
                 finish();
@@ -134,7 +152,22 @@ static void handle(NSDictionary *d) {
     if ([op isEqual:@"ping"]) {
         heartbeat = now();
         if (queued < 1024 * 1024)
-            enqueue(message(@{@"event" : @"pong"}), YES);
+            enqueue(message(@{@"event" : @"pong"}), MWStatus);
+        return;
+    }
+    if (MWLoginCommand(op)) {
+        if (phase != MWWaitingForUnlock || !loginEnabled() || !AXIsProcessTrusted() ||
+            !CGPreflightScreenCaptureAccess()) {
+            loginScreen = nil;
+            return;
+        }
+        if (!loginScreen && [op isEqual:@"loginFrame"])
+            loginScreen = [MWLoginScreen new];
+        [loginScreen handle:d reply:^(NSDictionary *packet) {
+            checkSession();
+            if (phase == MWWaitingForUnlock && loginEnabled() && queued < 1024 * 1024)
+                enqueue(message(packet), MWLoginData);
+        }];
         return;
     }
     if (phase == MWStreaming && [op isEqual:@"transfer"]) {
@@ -205,8 +238,9 @@ static void run(NSString *token) {
     a.informativeText =
         @"在系统设置中允许屏幕录制和辅助功能。共享主屏后，已配对的客户端还可以看到桌面、Dock 和通知，并操作主屏。";
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
-    NSArray *keys = @[ MWShareDesktop, MWAllowAudio, MWAllowText, MWAllowFiles ];
-    NSArray *names = @[ @"同时共享主屏桌面和 Dock", @"允许收听当前应用的声音（包括该应用的其他窗口）",
+    NSArray *keys = @[ MWShareDesktop, MWAllowLogin, MWAllowAudio, MWAllowText, MWAllowFiles ];
+    NSArray *names = @[ @"同时共享主屏桌面和 Dock", @"允许查看系统锁屏并用键盘解锁（需共享主屏）",
+                        @"允许收听当前应用的声音（包括该应用的其他窗口）",
                         @"允许手动传送纯文本剪贴板（16 KiB）", @"允许手动传送单个文件（1 MiB）" ];
     NSMutableArray<NSButton *> *boxes = [NSMutableArray array];
     for (NSUInteger i = 0; i < keys.count; i++) {

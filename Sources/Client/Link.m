@@ -1,6 +1,7 @@
 #import "Link.h"
 #import "Endpoint.h"
 #import "Decoder.h"
+#import "Login.h"
 
 @implementation Link {
     NSTask *ssh;
@@ -28,7 +29,7 @@
         [_delegate linkFailed:@"无法启动系统 SSH 客户端"];
         return;
     }
-    [self post:@{@"op" : @"hello", @"v" : @(MWProtocolVersion), @"waitForUnlock" : @YES}];
+    [self post:@{@"op" : @"hello", @"v" : @(MWProtocolVersion), @"waitForUnlock" : @YES, @"loginView" : @YES}];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         [self read];
     });
@@ -116,14 +117,14 @@
     inputPaused = YES;
 }
 - (void)post:(NSDictionary *)msg {
-    BOOL heartbeat = [msg[@"op"] isEqual:@"ping"];
-    if (closed || !writer || (inputPaused && !heartbeat))
+    NSString *op = msg[@"op"];
+    if (closed || !writer || !MWCanPost(inputPaused, op))
         return;
     NSData *d = message(msg);
     if (!d || d.length > MWMaxCommandBytes + sizeof(MWHeader))
         return;
     dispatch_async(writer, ^{
-        if (self->closed || (self->inputPaused && !heartbeat))
+        if (self->closed || !MWCanPost(self->inputPaused, op))
             return;
         if (!ioWrite(self->input.fileHandleForWriting.fileDescriptor, d.bytes, d.length)) {
             dispatch_async(dispatch_get_main_queue(), ^{
