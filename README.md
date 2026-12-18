@@ -3,7 +3,7 @@
 <h1 align="center">MacWeave · 融窗</h1>
 
 <p align="center"><strong>多台 Mac，一个工作区。</strong></p>
-<p align="center">简体中文 · <a href="README.en.md">English</a> · <a href="docs/architecture.md">工作原理</a> · <a href="SECURITY.md">安全与隐私</a> · <a href="LICENSE">MIT</a></p>
+<p align="center">简体中文 · <a href="README.en.md">English</a> · <a href="docs/architecture.md">工作原理</a> · <a href="SECURITY.md">安全与隐私</a> · <a href="CHANGELOG.md">更新记录</a> · <a href="LICENSE">MIT</a></p>
 
 ## 简介
 

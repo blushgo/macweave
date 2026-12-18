@@ -3,7 +3,7 @@
 <h1 align="center">MacWeave</h1>
 
 <p align="center"><strong>Multiple Macs. One workspace.</strong></p>
-<p align="center"><a href="README.md">简体中文</a> · English · <a href="docs/architecture.md">How it works (Chinese)</a> · <a href="SECURITY.md#english">Security and privacy</a> · <a href="LICENSE">MIT</a></p>
+<p align="center"><a href="README.md">简体中文</a> · English · <a href="docs/architecture.md">How it works (Chinese)</a> · <a href="SECURITY.md#english">Security and privacy</a> · <a href="CHANGELOG.md#english">Changelog</a> · <a href="LICENSE">MIT</a></p>
 
 ## Overview
 
