@@ -782,7 +782,8 @@ static void position(void) {
             return;
         }
         if (![m[@"ax"] boolValue] || ![m[@"sc"] boolValue]) {
-            fail(@"请在远端检查录屏和辅助功能授权", NO);
+            fail([m[@"locked"] boolValue] ? @"请先在远端解锁，再检查录屏和辅助功能授权"
+                                          : @"请在远端检查录屏和辅助功能授权", NO);
             return;
         }
         if ([m[@"locked"] boolValue]) {
