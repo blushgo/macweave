@@ -11,11 +11,15 @@
 
 ## 数据范围
 
+可选的 [MacWeave Display](docs/headless-display.md) 独立于远控会话。只有主动运行 `bash Tools/display-login.sh enable` 才会安装当前用户的显示登录项。它只创建虚拟屏，无需录屏或辅助功能权限。
+
 会话通过系统 OpenSSH 传输窗口画面、标题、布局、菜单、焦点信息和交互事件。客户端发送物理按键、修饰键及指针事件。标记为「仅预览」的窗口仍可能有画面。应用尝试遮蔽能识别的最近项目与服务子菜单，无法覆盖所有语言和自定义菜单。
 
 本机配置只包含用户名和两个 IPv4 地址。应用没有保存会话画面、菜单或按键的功能，不新增网络监听端口，也不安装登录项。系统级日志、崩溃报告和其他应用的行为不由 MacWeave 控制。
 
 ## Before connecting
+
+The optional [display login script](docs/headless-display.md#english) installs a per-user LaunchAgent only when explicitly enabled. It starts the virtual display owner without starting a remote session.
 
 Use MacWeave only on machines you own or have permission to control. Screen Recording and Accessibility are powerful, session-wide grants. **A user with SSH access to the authorized account may be able to start the host.** There is no second pairing step or per-app sharing list. Limit SSH access, verify host keys and close sensitive windows before connecting.
 

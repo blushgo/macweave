@@ -43,6 +43,8 @@ bash Tools/build.sh
 
 也可以在两台 Mac 上分别运行 `bash Tools/build.sh host` 和 `bash Tools/build.sh client`。构建脚本仅生成本地临时签名，不执行安装。重新构建后如系统再次要求授权，请检查指向已安装版本的权限项。
 
+无外接显示器的远端 Mac 可单独安装 [MacWeave Display](docs/headless-display.md)。它在用户登录后维持 2560 × 1440 HiDPI、60 Hz 的虚拟主屏，断开远控时保留桌面。构建不会自动启用登录项。
+
 ### 3. 打开 MacWeave
 
 首次点「设置连接…」，填写**远程用户名、本机 IPv4、远程 IPv4**，然后点「保存并连接」。以后打开客户端会自动连接。需要更换设备时先断开，再打开「MacWeave → 连接设置…」。

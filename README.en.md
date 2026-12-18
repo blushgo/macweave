@@ -22,6 +22,8 @@ bash Tools/build.sh
 
 The script produces locally signed, unnotarized bundles in `build/`. To build on each Mac separately, pass `host` or `client` to the build script.
 
+For a headless host, [MacWeave Display](docs/headless-display.md#english) can maintain a 2560 × 1440 HiDPI desktop at 60 Hz across disconnects. Only the optional display component starts at GUI login, and only after explicit opt-in.
+
 ## Connect
 
 1. On the **host**, confirm that the intended account has SSH access. On the **client**, verify the host key with the owner and check that key-based login works without prompts. Use the two Thunderbolt Bridge IPv4 addresses for a direct cable link. Replace the documentation addresses and username in this check.
