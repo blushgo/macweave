@@ -7,6 +7,9 @@
 
 static BOOL lockedSignal, trusted = YES;
 static int starts, stops, inputs, loginRequests;
+static int holds, releases;
+void MWBeginUnlockHandoff(void) { holds++; }
+void MWEndUnlockHandoff(void) { releases++; }
 void startCatalog(void) { starts++; }
 void endCatalog(void) { stops++; }
 void releaseInput(void) {}
@@ -65,6 +68,10 @@ int main(int argc, char **argv) {
         assert([reply[@"unlockAccount"] isEqual:(allowed ? NSUserName() : @"")]);
         if (!lockedSignal) {
             assert(phase == MWStreaming && starts == 1);
+            assert(!holds);
+            handle(@{@"op":@"unlockHandoff"});
+            handle(@{@"op":@"unlockHandoff"});
+            assert(holds == 1 && !releases);
             handle(@{@"op" : @"loginFrame"});
             handle(@{@"op" : @"loginPress"});
             assert(!loginRequests && !inputs);
@@ -75,8 +82,11 @@ int main(int argc, char **argv) {
             handle(@{@"op" : @"key"});
             dispatch_resume(writer);
             assert([expect(@"locked")[@"loginView"] boolValue] && stops == 1);
+            assert(releases == 1);
         }
         assert(phase == MWWaitingForUnlock);
+        handle(@{@"op":@"unlockHandoff"});
+        assert(holds == ([scenario isEqual:@"live"] ? 1 : 0));
         assert(!sendPacket(message(@{@"event" : @"list"})));
         for (NSString *op in @[@"key", @"move", @"menu", @"lang", @"transfer", @"appAudio", @"loginPress"])
             handle(@{@"op" : op});

@@ -24,6 +24,8 @@ static BOOL canViewLogin;
 static MWLoginWindow *loginWindow;
 static MWAutoUnlock *autoUnlock;
 static BOOL unlockAccountMatches, foregroundConnect;
+static NSString *resumeBinding;
+static double resumeDeadline;
 static NSString *state, *applied, *delivery, *note;
 static __weak Twin *armed;
 static MWConnectionPanel *status;
@@ -392,6 +394,7 @@ static void disconnect(void) {
     [loginWindow close];
     loginWindow = nil;
     unlockAccountMatches = foregroundConnect = NO;
+    resumeBinding = nil;
     canViewLogin = NO;
     waiting = NO;
     remoteLocked = NO;
@@ -420,6 +423,8 @@ static void start(BOOL explicitConnect) {
     nextTry = 0;
     waiting = YES;
     foregroundConnect = explicitConnect;
+    if (explicitConnect)
+        resumeBinding = nil;
     lastBeat = now();
     sampleTime = now();
     linkSession = [Link new];
@@ -846,6 +851,7 @@ static void position(void) {
 }
 - (void)applicationWillResignActive:(NSNotification *)n {
     foregroundConnect = NO;
+    resumeBinding = nil;
     releaseKeys();
 }
 - (void)applicationWillTerminate:(NSNotification *)n {
@@ -864,7 +870,10 @@ static void position(void) {
         if ([event isEqual:@"unlocked"]) {
             // Retire the old decoder and input queue. The new host instance
             // rechecks permissions, session ownership and the screen lock.
+            NSString *binding = loginWindow.autoUnlockConfirmed ? linkSession.unlockBinding : nil;
             disconnect();
+            resumeBinding = binding;
+            resumeDeadline = now() + 5;
             state = @"远程 Mac 已解锁，正在恢复窗口…";
             nextTry = now() + .65;
             displayStatus();
@@ -887,6 +896,9 @@ static void position(void) {
             return;
         }
         unlockAccountMatches = [endpoint.user isEqual:m[@"unlockAccount"]];
+        BOOL handoff = [resumeBinding isEqual:linkSession.unlockBinding] && unlockAccountMatches &&
+                       now() < resumeDeadline && NSApp.active && !isLocked();
+        resumeBinding = nil;
         BOOL initial = foregroundConnect;
         foregroundConnect = NO;
         if ([m[@"locked"] boolValue]) {
@@ -899,6 +911,8 @@ static void position(void) {
         tries = 0;
         waiting = NO;
         connected = YES;
+        if (handoff)
+            [linkSession post:@{@"op":@"unlockHandoff"}];
         MWTransferStart(linkSession, m[@"transfer"]);
         canListen = [m[@"appAudio"] isEqual:@YES];
         activity =

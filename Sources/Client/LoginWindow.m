@@ -195,6 +195,7 @@ static NSImage *loginImage(id encoded) {
     if ([packet[@"event"] isEqual:@"unlocked"] && [submittedTicket isEqual:packet[@"submittedTicket"]] &&
         sentAt && now() - sentAt < 8 && [self activeViewer]) {
         [automatic confirmed];
+        _autoUnlockConfirmed = YES;
         updateMenus();
         [self manualOnly:nil];
         return;

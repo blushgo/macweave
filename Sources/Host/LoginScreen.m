@@ -6,6 +6,21 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <unistd.h>
 
+// The lock viewer exits after authentication. The replacement Host owns a
+// short, non-renewable display assertion while the first mirrors populate.
+static IOPMAssertionID handoff = kIOPMNullAssertionID;
+void MWBeginUnlockHandoff(void) {
+    if (handoff == kIOPMNullAssertionID)
+        IOPMAssertionCreateWithDescription(kIOPMAssertPreventUserIdleDisplaySleep,
+            CFSTR("MacWeave unlock handoff"), NULL, NULL, NULL, 20,
+            kIOPMAssertionTimeoutActionTurnOff, &handoff);
+}
+void MWEndUnlockHandoff(void) {
+    if (handoff != kIOPMNullAssertionID)
+        IOPMAssertionRelease(handoff);
+    handoff = kIOPMNullAssertionID;
+}
+
 pid_t MWLoginOwner(void) {
     NSDictionary *s = CFBridgingRelease(CGSessionCopyCurrentDictionary());
     if (![s[@"CGSSessionScreenIsLocked"] isEqual:@YES] || ![s[@"kCGSSessionOnConsoleKey"] isEqual:@YES] ||

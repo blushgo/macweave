@@ -6,12 +6,16 @@
 #include <assert.h>
 
 static BOOL localLock, active;
-static int presentations, dismissals, prepared;
+static int presentations, dismissals, prepared, handoffs;
 
 @interface TestLink : Link
 @end
 @implementation TestLink
 - (NSString *)unlockBinding { return @"synthetic"; }
+- (void)post:(NSDictionary *)message {
+    if ([message[@"op"] isEqual:@"unlockHandoff"])
+        handoffs++;
+}
 @end
 
 @interface TestOption : MWAutoUnlock
@@ -32,6 +36,7 @@ static TestApplication *app;
 
 @interface TestViewer : NSObject
 @property(weak) id<NSWindowDelegate> delegate;
+@property BOOL autoUnlockConfirmed;
 @end
 @implementation TestViewer
 - (instancetype)initWithLink:(Link *)link target:(id)target {
@@ -132,6 +137,29 @@ static void login(void) {
     [controller receive:@{@"event":@"locked", @"loginView":@YES}];
     assert(loginWindow && prepared == 1);
     disconnect();
+
+    for (int i = 0; i < 6; i++) {
+        waiting = foregroundConnect = active = YES;
+        linkSession = [TestLink new];
+        [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@YES, @"holding":@YES,
+                              @"ax":@YES, @"sc":@YES, @"loginView":@YES, @"unlockAccount":@"tester"}];
+        loginWindow.autoUnlockConfirmed = i != 1;
+        [controller receive:@{@"event":@"unlocked"}];
+        assert(!remoteLocked && nextTry && !foregroundConnect);
+        if (i == 2)
+            resumeDeadline = now() - 1;
+        if (i == 3)
+            resumeBinding = @"changed";
+        if (i == 4)
+            [controller applicationWillResignActive:
+                [NSNotification notificationWithName:NSApplicationWillResignActiveNotification object:app]];
+        waiting = YES;
+        linkSession = [TestLink new];
+        [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@NO,
+                              @"ax":@YES, @"sc":@YES, @"unlockAccount":i == 5 ? @"other" : @"tester"}];
+        assert(connected && !resumeBinding && handoffs == 1);
+        disconnect();
+    }
 }
 
 static void windows(void) {

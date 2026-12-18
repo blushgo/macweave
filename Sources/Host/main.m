@@ -39,6 +39,7 @@ static double heartbeat;
 static _Atomic(MWSessionPhase) phase;
 static BOOL canWait;
 static BOOL allowLogin;
+static double handoffDeadline;
 static MWLoginScreen *loginScreen;
 static BOOL loginEnabled(void) {
     return allowLogin && MWDesktopAllowed && [NSUserDefaults.standardUserDefaults boolForKey:MWAllowLogin];
@@ -71,6 +72,8 @@ void notifyClient(NSDictionary *d) {
     sendPacket(message(d));
 }
 static void stopSharing(void) {
+    handoffDeadline = 0;
+    MWEndUnlockHandoff();
     transfers = nil;
     endCatalog();
     releaseInput();
@@ -141,8 +144,11 @@ static void handle(NSDictionary *d) {
             return;
         }
         heartbeat = now();
-        if (phase == MWStreaming)
+        if (phase == MWStreaming) {
+            if (loginEnabled())
+                handoffDeadline = now() + 3;
             startCatalog();
+        }
         return;
     }
     if ([op isEqual:@"bye"]) {
@@ -152,6 +158,13 @@ static void handle(NSDictionary *d) {
     checkSession();
     if (phase != MWStreaming && phase != MWWaitingForUnlock)
         return;
+    if ([op isEqual:@"unlockHandoff"]) {
+        if (phase == MWStreaming && now() < handoffDeadline && loginEnabled() &&
+            AXIsProcessTrusted() && CGPreflightScreenCaptureAccess())
+            MWBeginUnlockHandoff();
+        handoffDeadline = 0;
+        return;
+    }
     if ([op isEqual:@"ping"]) {
         heartbeat = now();
         if (queued < 1024 * 1024)
