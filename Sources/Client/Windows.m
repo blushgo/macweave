@@ -510,9 +510,12 @@ void installKeys(void) {
                                                       [w toggleFullScreen:nil];
                                                   return nil;
                                               }
+                                              // The desktop sends plain ⌘Q and ⌘H to the remote app in front.
+                                              // Mirrors and other Q or H combinations stay with this Mac.
+                                              BOOL remoteApp = w.desktop && mods == NSEventModifierFlagCommand;
                                               if ((mods & NSEventModifierFlagCommand) &&
-                                                  (e.keyCode == 12 || e.keyCode == 4 || e.keyCode == 43 ||
-                                                   MWPreference(MWKeepShortcuts)))
+                                                  (((e.keyCode == 12 || e.keyCode == 4) && !remoteApp) ||
+                                                   e.keyCode == 43 || MWPreference(MWKeepShortcuts)))
                                                   return e;
                                               if (!authorized(w)) {
                                                   if (down && !e.isARepeat)
