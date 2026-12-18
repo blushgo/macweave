@@ -6,6 +6,7 @@ Twin *desktopWindow(void);
 NSString *desktopTitle(void);
 void desktopList(NSDictionary *info, Link *session, NSString *user);
 void resetDesktop(void);
+void desktopDidClose(void);
 void showDesktop(void);
 BOOL desktopPending(void);
 BOOL desktopReadyForInput(NSDictionary *video);
