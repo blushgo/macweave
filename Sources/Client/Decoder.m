@@ -6,7 +6,7 @@
 @implementation Decoder {
     VTDecompressionSessionRef decoder;
     CMVideoFormatDescriptionRef fmt;
-    unsigned epoch, target;
+    unsigned epoch, target, kind;
 }
 - (void)reset {
     if (decoder) {
@@ -27,9 +27,9 @@
     const uint8_t *bytes = data.bytes;
     size_t sizes[] = {h.config[0], h.config[1], h.config[2]};
     size_t n = sizes[0] + sizes[1] + sizes[2];
-    if (h.epoch < epoch)
+    if (h.kind == kind && h.epoch < epoch)
         return YES;
-    if (h.epoch != epoch || target != h.wid || !decoder) {
+    if (h.kind != kind || h.epoch != epoch || target != h.wid || !decoder) {
         if (!h.keyframe)
             return NO;
         [self reset];
@@ -37,7 +37,8 @@
         if (CMVideoFormatDescriptionCreateFromHEVCParameterSets(NULL, 3, sets, sizes, 4, NULL, &fmt) || !fmt)
             return NO;
         CMVideoDimensions dim = CMVideoFormatDescriptionGetDimensions(fmt);
-        if (!MWValidVideoSize(dim.width, dim.height))
+        if (!MWValidVideoSize(dim.width, dim.height) ||
+            (h.kind == MWLoginVideo && (dim.width > MWLoginWidth || dim.height > MWLoginHeight)))
             return NO;
         NSDictionary *hardware =
             @{(__bridge NSString *)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder : @YES};
@@ -51,6 +52,7 @@
             !decoder)
             return NO;
         VTSessionSetProperty(decoder, kVTDecompressionPropertyKey_RealTime, kCFBooleanTrue);
+        kind = h.kind;
         epoch = h.epoch;
         target = h.wid;
     }

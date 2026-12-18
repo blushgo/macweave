@@ -3,38 +3,19 @@
 #import "Windows.h"
 #import "Login.h"
 #import <Carbon/Carbon.h>
-#import <ImageIO/ImageIO.h>
+#import "VideoSurface.h"
+#import "VideoSize.h"
 
 // The macOS login UI is rendered by the other Mac. There is no local password field.
-static NSImage *loginImage(id encoded) {
-    if (![encoded isKindOfClass:NSString.class] || [encoded length] > MWLoginJPEGMax * 2)
-        return nil;
-    NSData *data = [[NSData alloc] initWithBase64EncodedString:encoded options:0];
-    if (!data.length || data.length > MWLoginJPEGMax)
-        return nil;
-    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
-    if (!source)
-        return nil;
-    NSImage *result = nil;
-    if ([(__bridge NSString *)CGImageSourceGetType(source) isEqual:@"public.jpeg"]) {
-        NSDictionary *p = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
-        NSInteger width = [p[(__bridge NSString *)kCGImagePropertyPixelWidth] integerValue];
-        NSInteger height = [p[(__bridge NSString *)kCGImagePropertyPixelHeight] integerValue];
-        if (width > 0 && width <= 1440 && height > 0 && height <= 900) {
-            CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
-            if (image) {
-                result = [[NSImage alloc] initWithCGImage:image size:NSMakeSize(width, height)];
-                CGImageRelease(image);
-            }
-        }
-    }
-    CFRelease(source);
-    return result;
-}
-
+static uint32_t nextEpoch;
 @implementation MWLoginWindow {
     __weak Link *connection;
-    NSImageView *screenImage;
+    NSView *screenImage;
+    AVSampleBufferDisplayLayer *player;
+    uint32_t epoch, samples, displayed;
+    unsigned restarts;
+    NSDictionary *pending;
+    double lastFrame, firstFrame, reported;
     NSTextField *hint;
     NSButton *keyboard;
     NSString *view, *ticket;
@@ -58,8 +39,8 @@ static NSImage *loginImage(id encoded) {
     self.sharingType = NSWindowSharingNone;
     self.contentMinSize = NSMakeSize(780, 420);
     self.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace;
-    screenImage = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 64, 1024, 576)];
-    screenImage.imageScaling = NSImageScaleProportionallyUpOrDown;
+    screenImage = [[NSView alloc] initWithFrame:NSMakeRect(0, 64, 1024, 576)];
+    player = MWAttachPlayer(screenImage, YES);
     screenImage.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     screenImage.wantsLayer = YES;
     screenImage.layer.backgroundColor = NSColor.blackColor.CGColor;
@@ -82,6 +63,31 @@ static NSImage *loginImage(id encoded) {
 }
 - (BOOL)activeViewer {
     return NSApp.active && self.keyWindow && self.visible && !self.miniaturized && !isLocked();
+}
+- (BOOL)hasVideo {
+    return player.readyForDisplay && MWLoginFresh(lastFrame, now());
+}
+- (void)present:(CMSampleBufferRef)sample epoch:(uint32_t)generation sequence:(uint32_t)sequence {
+    if (!view || epoch != generation || sequence <= displayed || ![self activeViewer])
+        return;
+    CVImageBufferRef image = sample ? CMSampleBufferGetImageBuffer(sample) : NULL;
+    if (!image || CVPixelBufferGetWidth(image) > MWLoginWidth || CVPixelBufferGetHeight(image) > MWLoginHeight ||
+        !MWPresentVideo(screenImage, player, sample)) {
+        if (!sentAt)
+            [self restartVideo];
+        return;
+    }
+    displayed = sequence;
+    lastFrame = now();
+    if (!samples++)
+        firstFrame = lastFrame;
+    // Transient diagnostics only. Count submissions, never store the frames.
+    if (lastFrame - reported >= .4 && lastFrame > firstFrame) {
+        reported = lastFrame;
+        hint.accessibilityHelp = [NSString stringWithFormat:@"HEVC %zu × %zu · %u 帧 · %.2f s · %.1f fps",
+            CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image), samples, lastFrame - firstFrame,
+            (samples - 1) / (lastFrame - firstFrame)];
+    }
 }
 - (void)prepareAutoUnlock:(MWAutoUnlock *)option {
     if ([option matches:connection.unlockBinding]) {
@@ -121,7 +127,7 @@ static NSImage *loginImage(id encoded) {
     BOOL sent = [automatic attempt:connection.unlockBinding submit:^BOOL(const MWLoginStroke *keys, size_t count) {
         Link *link = self->connection;
         if (!link || ![self activeViewer] || !self->ticket || !self->view || !self->keyboard.enabled ||
-            self->armed || now() >= self->expires || !MWLoginFresh(self->fresh, now()))
+            self->armed || ![self hasVideo] || now() >= self->expires || !MWLoginFresh(self->fresh, now()))
             return NO;
         for (size_t i = 0; i <= count; i++) {
             MWLoginStroke key = i == count ? (MWLoginStroke){36, 0} : keys[i];
@@ -150,7 +156,10 @@ static NSImage *loginImage(id encoded) {
 }
 - (void)clear:(NSString *)message {
     [self disarm];
-    screenImage.image = nil;
+    [player flushAndRemoveImage];
+    hint.accessibilityHelp = nil;
+    lastFrame = firstFrame = reported = samples = displayed = 0;
+    pending = nil;
     keyboard.enabled = NO;
     ticket = nil;
     fresh = 0;
@@ -163,6 +172,19 @@ static NSImage *loginImage(id encoded) {
     view = nil;
     requested = nextRequest = 0;
     [self clear:@"已暂停。切回此窗口后重新获取锁屏画面。"];
+}
+- (void)restartVideo {
+    [self stop];
+    if (++restarts > 2)
+        hint.stringValue = @"系统暂未提供可用的锁屏视频。切回此窗口重试，或关闭窗口继续等待。";
+    else {
+        hint.stringValue = @"画面已过期，已停止输入。正在重新请求…";
+        nextRequest = now() + .4;
+    }
+}
+- (void)becomeKeyWindow {
+    restarts = 0;
+    [super becomeKeyWindow];
 }
 - (void)resignKeyWindow {
     [self stop];
@@ -178,18 +200,38 @@ static NSImage *loginImage(id encoded) {
             [self stop];
         return;
     }
-    if (sentAt && now() - sentAt >= 8)
-        [self manualOnly:@"未确认解锁，自动解锁已暂停。请先清空远端输入框，再手动解锁。"];
-    if ((fresh && !MWLoginFresh(fresh, now())) || (requested && now() - requested > 3)) {
+    if (restarts > 2)
+        return;
+    // A submitted login waits for the authenticated response, even if the
+    // login UI stops producing frames as the system returns to the desktop.
+    if (sentAt) {
+        if (now() - sentAt < 8) {
+            if (lastFrame && !MWLoginFresh(lastFrame, now()))
+                [self clear:@"已提交一次，正在等待远程 Mac 确认解锁…"];
+            return;
+        }
         [self stop];
-        hint.stringValue = @"画面已过期，已停止输入。正在重新请求…";
+        [self manualOnly:@"未确认解锁，自动解锁已暂停。请先清空远端输入框，再手动解锁。"];
+    }
+    if ((fresh && !MWLoginFresh(fresh, now())) || (requested && !MWLoginFresh(requested, now())) ||
+        (lastFrame && !MWLoginFresh(lastFrame, now()))) {
+        [self restartVideo];
+        return;
+    }
+    if (pending) {
+        [self receiveLogin:pending];
+        return;
     }
     if (requested || now() < nextRequest)
         return;
-    if (!view)
+    if (!view) {
         view = NSUUID.UUID.UUIDString;
+        epoch = ++nextEpoch;
+        if (!epoch)
+            epoch = ++nextEpoch;
+    }
     requested = now();
-    [connection post:@{@"op":@"loginFrame", @"view":view}];
+    [connection post:@{@"op":@"loginFrame", @"view":view, @"epoch":@(epoch), @"wake":@(restarts == 0)}];
 }
 - (void)receiveLogin:(NSDictionary *)packet {
     if ([packet[@"event"] isEqual:@"unlocked"] && [submittedTicket isEqual:packet[@"submittedTicket"]] &&
@@ -206,23 +248,33 @@ static NSImage *loginImage(id encoded) {
         [self stop];
         return;
     }
-    if (![packet[@"event"] isEqual:@"loginFrame"] || !requested)
+    if (![packet[@"event"] isEqual:@"loginFrame"] || !requested || MWLoginEpoch(packet[@"epoch"]) != epoch)
         return;
+    uint32_t required = MWLoginEpoch(packet[@"sequence"]);
+    if (required && (displayed < required || !player.readyForDisplay) && MWLoginFresh(requested, now())) {
+        pending = packet;
+        return;
+    }
+    pending = nil;
     double sent = requested;
     requested = 0;
     nextRequest = now() + .2;
-    NSImage *image = loginImage(packet[@"jpeg"]);
-    if (!image || !MWLoginUUID(packet[@"ticket"]) || !MWLoginFresh(sent, now())) {
+    if ([packet[@"result"] isEqual:@"expired"]) {
+        [self restartVideo];
+        return;
+    }
+    if (!required || !MWLoginUUID(packet[@"ticket"]) || !MWLoginFresh(sent, now()) || ![self hasVideo]) {
         if (automatic && !sentAt && (submitAt || now() >= expires))
             [self manualOnly:nil];
-        [self clear:[packet[@"result"] isEqual:@"asleep"] ? @"正在唤醒远程显示器…"
-            : @"系统暂未提供可用的锁屏画面，已禁止输入。可关闭此窗口继续等待解锁。"];
-        nextRequest = now() + .9;
+        if (fresh)
+            [self clear:@"已暂停输入，正在重新确认锁屏画面…"];
+        else if (!sentAt)
+            hint.stringValue = [packet[@"result"] isEqual:@"asleep"] ? @"正在唤醒远程显示器…"
+                : @"正在等待系统提供锁屏视频，已禁止输入。可关闭此窗口继续等待解锁。";
         return;
     }
     fresh = sent;
     ticket = packet[@"ticket"];
-    screenImage.image = image;
     keyboard.enabled = [packet[@"keyboard"] isEqual:@YES];
     if (automatic && (sentAt || keyboard.enabled)) {
         [self offerAutoUnlock:[packet[@"autoInput"] isEqual:@YES]];
@@ -247,7 +299,7 @@ static NSImage *loginImage(id encoded) {
         hint.stringValue = @"键盘已停用。";
         return;
     }
-    if (![self activeViewer] || !ticket || !keyboard.enabled || !MWLoginFresh(fresh, now()))
+    if (![self activeViewer] || !ticket || ![self hasVideo] || !keyboard.enabled || !MWLoginFresh(fresh, now()))
         return;
     if (EnableSecureEventInput() != noErr) {
         hint.stringValue = @"本机无法开启安全输入，键盘已停用。";
@@ -263,7 +315,7 @@ static NSImage *loginImage(id encoded) {
         return;
     }
     if (armed && e.type == NSEventTypeKeyDown) {
-        if (e.keyCode == 53 || ![self activeViewer] || !ticket || !MWLoginFresh(fresh, now())) {
+        if (e.keyCode == 53 || ![self activeViewer] || !ticket || ![self hasVideo] || !MWLoginFresh(fresh, now())) {
             [self disarm];
             return;
         }

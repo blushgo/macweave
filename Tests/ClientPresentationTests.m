@@ -6,6 +6,7 @@
 #include <assert.h>
 
 static BOOL localLock, active;
+static int videoFrames;
 static int presentations, dismissals, prepared, handoffs;
 
 @interface TestLink : Link
@@ -50,6 +51,7 @@ static TestApplication *app;
     dismissals++;
     [_delegate windowWillClose:[NSNotification notificationWithName:NSWindowWillCloseNotification object:self]];
 }
+- (void)present:(CMSampleBufferRef)s epoch:(uint32_t)e sequence:(uint32_t)n { videoFrames++; }
 - (void)receiveLogin:(NSDictionary *)packet {}
 - (void)prepareAutoUnlock:(MWAutoUnlock *)option { prepared++; }
 - (void)tick {}
@@ -69,7 +71,7 @@ static void locked(BOOL allowed) {
     waiting = YES;
     linkSession = [Link new];
     [controller receive:@{@"event" : @"hello", @"v" : @(MWProtocolVersion), @"locked" : @YES, @"holding" : @YES,
-                          @"ax" : @YES, @"sc" : @YES, @"loginView" : @(allowed)}];
+                          @"ax" : @YES, @"sc" : @YES, @"loginVideo":@YES, @"loginView" : @(allowed)}];
     assert(waiting && remoteLocked && !connected);
 }
 
@@ -78,6 +80,12 @@ static void login(void) {
     NSNotification *activation = [NSNotification notificationWithName:NSApplicationDidBecomeActiveNotification object:app];
     controller = [Controller new];
     active = YES;
+    waiting = YES;
+    linkSession = [Link new];
+    [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@YES, @"holding":@YES,
+                          @"ax":@YES, @"sc":@YES, @"loginView":@YES}];
+    assert(remoteLocked && waiting && !canViewLogin && !loginWindow);
+    disconnect();
     locked(NO);
     [controller viewLogin:nil];
     assert(!loginWindow && !presentations);
@@ -85,6 +93,12 @@ static void login(void) {
 
     locked(YES);
     assert(loginWindow && presentations == 1);
+    MWHeader h = {.kind = MWLoginVideo, .wid = MWLoginID, .epoch = 4, .sequence = 1};
+    [controller present:NULL header:h];
+    assert(videoFrames == 1);
+    h.kind = MWVideo;
+    [controller present:NULL header:h];
+    assert(videoFrames == 1);
     [loginWindow close];
     [controller applicationDidBecomeActive:activation];
     assert(presentations == 1 && remoteLocked && waiting);
@@ -92,12 +106,15 @@ static void login(void) {
     assert(presentations == 2);
     [controller receive:@{@"event" : @"unlocked"}];
     assert(!loginWindow && dismissals == 2 && !waiting && !remoteLocked && nextTry > 0);
+    h.kind = MWLoginVideo;
+    [controller present:NULL header:h];
+    assert(videoFrames == 1);
     disconnect();
 
     active = NO;
     connected = YES;
     linkSession = [Link new];
-    [controller receive:@{@"event" : @"locked", @"loginView" : @YES}];
+    [controller receive:@{@"event" : @"locked", @"loginVideo":@YES, @"loginView" : @YES}];
     assert(!loginWindow && !connected && waiting);
     active = YES;
     [controller applicationDidBecomeActive:activation];
@@ -123,7 +140,7 @@ static void login(void) {
         waiting = YES;
         linkSession = [TestLink new];
         [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@YES, @"holding":@YES,
-                              @"ax":@YES, @"sc":@YES, @"loginView":@(i != 4),
+                              @"ax":@YES, @"sc":@YES, @"loginVideo":@YES, @"loginView":@(i != 4),
                               @"unlockAccount":i == 3 ? @"other" : @"tester"}];
         active = YES;
         [controller applicationDidBecomeActive:activation];
@@ -134,7 +151,7 @@ static void login(void) {
     connected = YES;
     unlockAccountMatches = YES;
     linkSession = [TestLink new];
-    [controller receive:@{@"event":@"locked", @"loginView":@YES}];
+    [controller receive:@{@"event":@"locked", @"loginVideo":@YES, @"loginView":@YES}];
     assert(loginWindow && prepared == 1);
     disconnect();
 
@@ -142,7 +159,7 @@ static void login(void) {
         waiting = foregroundConnect = active = YES;
         linkSession = [TestLink new];
         [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@YES, @"holding":@YES,
-                              @"ax":@YES, @"sc":@YES, @"loginView":@YES, @"unlockAccount":@"tester"}];
+                              @"ax":@YES, @"sc":@YES, @"loginVideo":@YES, @"loginView":@YES, @"unlockAccount":@"tester"}];
         loginWindow.autoUnlockConfirmed = i != 1;
         [controller receive:@{@"event":@"unlocked"}];
         assert(!remoteLocked && nextTry && !foregroundConnect);

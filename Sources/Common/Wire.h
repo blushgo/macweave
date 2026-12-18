@@ -13,22 +13,28 @@ enum {
     MWControl = 1,
     MWVideo = 2,
     MWPreview = 3,
+    MWLoginVideo = 4,
+    MWLoginID = UINT32_MAX - 1,
     MWMaxCommandBytes = 64 * 1024,
     MWMaxMessageBytes = 4 * 1024 * 1024,
     MWMaxBytes = 32 * 1024 * 1024,
     MWMagic = 0x51465531
 };
 typedef struct {
-    uint32_t magic, count, kind, wid, epoch, keyframe, config[3], reserved;
+    uint32_t magic, count, kind, wid, epoch, keyframe, config[3], sequence;
 } MWHeader;
 _Static_assert(sizeof(MWHeader) == 40, "Incompatible wire layout");
 
 static inline BOOL validHeader(MWHeader h) {
-    if (h.magic != MWMagic || !h.count || h.count > MWMaxBytes || h.kind < MWControl || h.kind > MWPreview)
+    if (h.magic != MWMagic || !h.count || h.count > MWMaxBytes || h.kind < MWControl || h.kind > MWLoginVideo)
         return NO;
     if (h.kind == MWPreview && (!h.wid || !h.epoch))
         return NO;
-    if (h.kind == MWVideo) {
+    if (h.kind == MWLoginVideo && !h.sequence)
+        return NO;
+    if ((h.kind == MWLoginVideo) != (h.wid == MWLoginID) || h.keyframe > 1)
+        return NO;
+    if (h.kind == MWVideo || h.kind == MWLoginVideo) {
         uint64_t n = 0;
         for (int i = 0; i < 3; i++) {
             if (!h.config[i] || h.config[i] > 65535)

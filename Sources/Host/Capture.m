@@ -3,6 +3,7 @@
 #import "AppAudio.h"
 #import "Desktop.h"
 #import "Capture.h"
+#import "Login.h"
 #import <VideoToolbox/VideoToolbox.h>
 #import <ImageIO/ImageIO.h>
 
@@ -20,6 +21,11 @@
 @property uint32_t wid, epoch;
 @property int width, height;
 @property double started;
+@property(copy) BOOL (^loginValid)(void);
+@property(atomic) double lease, lastSent;
+@property(nonatomic) double refreshed;
+@property(strong) SCStreamConfiguration *loginConfig;
+- (BOOL)loginActive;
 @end
 static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFlags flags,
                        CMSampleBufferRef sample) {
@@ -28,7 +34,8 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
         if (!owner)
             return;
         atomic_fetch_sub(&owner->inflight, 1);
-        if (owner->stale || (owner.wid == MWDesktopID && isLocked()))
+        if (owner->stale || (owner.wid == MWDesktopID && isLocked()) ||
+            (owner.loginValid && ![owner loginActive]))
             return;
         if (status || !sample || (flags & kVTEncodeInfo_FrameDropped)) {
             owner->needsKey = YES;
@@ -43,7 +50,7 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
         }
         CMFormatDescriptionRef desc = CMSampleBufferGetFormatDescription(sample);
         NSArray *att = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, NO);
-        MWHeader h = {.kind = MWVideo,
+        MWHeader h = {.kind = owner.loginValid ? MWLoginVideo : MWVideo,
                       .wid = owner.wid,
                       .epoch = owner.epoch,
                       .keyframe =
@@ -62,14 +69,51 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
         [payload increaseLengthBy:n];
         if (CMBlockBufferCopyDataBytes(block, 0, n, (char *)payload.mutableBytes + offset))
             return;
-        if (!owner->stale && sendPacket(pack(h, payload)))
+        double captured = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
+        if (owner.loginValid) {
+            if (!MWLoginFresh(captured, now()) || captured <= owner.lastSent) {
+                owner->needsKey = YES;
+                return;
+            }
+            h.sequence = atomic_load(&owner->encoded) + 1;
+        }
+        NSData *packet = pack(h, payload);
+        BOOL sent = !owner->stale && (owner.loginValid
+            ? sendLoginVideo(packet, ^BOOL{ return [owner loginActive] && MWLoginFresh(captured, now()); }) : sendPacket(packet));
+        if (sent) {
             atomic_fetch_add(&owner->encoded, 1);
-        else
+            if (owner.loginValid)
+                owner.lastSent = captured;
+        } else {
             owner->needsKey = YES;
+        }
     }
 }
+// Sample only the luma plane. Never convert the login image to a file or a CPU bitmap.
+static BOOL loginContent(CVPixelBufferRef p) {
+    if (!CVPixelBufferGetPlaneCount(p) || CVPixelBufferLockBaseAddress(p, kCVPixelBufferLock_ReadOnly))
+        return NO;
+    uint8_t *luma = CVPixelBufferGetBaseAddressOfPlane(p, 0);
+    size_t stride = CVPixelBufferGetBytesPerRowOfPlane(p, 0);
+    size_t w = CVPixelBufferGetWidthOfPlane(p, 0), h = CVPixelBufferGetHeightOfPlane(p, 0);
+    int low = 255, high = 0;
+    for (size_t y = 0; luma && y < 54 && high - low < 16; y++) {
+        uint8_t *row = luma + (y * h / 54) * stride;
+        for (size_t x = 0; x < 96; x++) {
+            int value = row[x * w / 96];
+            low = MIN(low, value);
+            high = MAX(high, value);
+        }
+    }
+    CVPixelBufferUnlockBaseAddress(p, kCVPixelBufferLock_ReadOnly);
+    return high - low >= 16;
+}
 @implementation Stream
+- (BOOL)loginActive {
+    return !stale && MWLoginFresh(self.lease, now()) && _loginValid && _loginValid();
+}
 - (BOOL)open:(SCContentFilter *)filter queue:(dispatch_queue_t)queue {
+    int fps = _loginValid ? MWLoginFPS : 60;
     NSDictionary *spec =
         @{(__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder : @YES};
     OSStatus r = VTCompressionSessionCreate(NULL, _width, _height, kCMVideoCodecType_HEVC,
@@ -81,9 +125,9 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
     PROP(kVTCompressionPropertyKey_RealTime, @YES);
     PROP(kVTCompressionPropertyKey_AllowFrameReordering, @NO);
     PROP(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, @YES);
-    PROP(kVTCompressionPropertyKey_ExpectedFrameRate, @60);
-    PROP(kVTCompressionPropertyKey_MaxKeyFrameInterval, @60);
-    PROP(kVTCompressionPropertyKey_MaxFrameDelayCount, @3);
+    PROP(kVTCompressionPropertyKey_ExpectedFrameRate, @(fps));
+    PROP(kVTCompressionPropertyKey_MaxKeyFrameInterval, @(fps));
+    PROP(kVTCompressionPropertyKey_MaxFrameDelayCount, @(_loginValid ? 1 : 3));
     PROP(kVTCompressionPropertyKey_AverageBitRate, @(MAX(8000000, MIN(48000000, 3 * _width * _height))));
 #undef PROP
     if (VTCompressionSessionPrepareToEncodeFrames(encoder))
@@ -103,11 +147,13 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
         c.excludesCurrentProcessAudio = YES;
     }
     c.shouldBeOpaque = YES;
-    c.minimumFrameInterval = CMTimeMake(1, 60);
+    c.minimumFrameInterval = CMTimeMake(1, fps);
     c.scalesToFit = YES;
     c.captureResolution = SCCaptureResolutionBest;
     c.ignoreShadowsSingleWindow = YES;
     c.includeChildWindows = NO;
+    if (_loginValid)
+        _loginConfig = c;
     _sc = [[SCStream alloc] initWithFilter:filter configuration:c delegate:self];
     NSError *e = nil;
     if (![_sc addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:queue error:&e])
@@ -157,16 +203,37 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
         if (type != SCStreamOutputTypeScreen || stale || !encoder || s != _sc || (_wid == MWDesktopID && isLocked()))
             return;
         NSArray *meta = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, NO);
-        if (!meta.count || [meta.firstObject[SCStreamFrameInfoStatus] integerValue] != SCFrameStatusComplete)
+        NSNumber *status = meta.firstObject[SCStreamFrameInfoStatus];
+        if (_loginValid && (![self loginActive] || !status || status.integerValue == SCFrameStatusBlank ||
+                            status.integerValue == SCFrameStatusSuspended || status.integerValue == SCFrameStatusStopped)) {
+            stale = YES;
+            return;
+        }
+        if (!status || (status.integerValue != SCFrameStatusComplete &&
+                        !(_loginValid && status.integerValue == SCFrameStatusStarted)))
             return;
         CVPixelBufferRef p = CMSampleBufferGetImageBuffer(sample);
         if (!p || CVPixelBufferGetWidth(p) != _width || CVPixelBufferGetHeight(p) != _height)
             return;
-        if (inflight >= 5 || congested()) {
+        if (_loginValid && !loginContent(p)) {
+            stale = YES;
+            return;
+        }
+        if (inflight >= 5 || (!_loginValid && congested())) {
             atomic_fetch_add(&rejected, 1);
             return;
         }
-        int64_t pts = MAX((int64_t)(now() * 1000000), lastPTS + 1);
+        double captured = now();
+        if (_loginValid) {
+            uint64_t displayTime = [meta.firstObject[SCStreamFrameInfoDisplayTime] unsignedLongLongValue];
+            double stamp = CMTimeGetSeconds(displayTime ? CMClockMakeHostTimeFromSystemUnits(displayTime)
+                                                       : CMSampleBufferGetPresentationTimeStamp(sample));
+            if (!isfinite(stamp) || stamp > captured + .05 || captured - stamp > MWLoginLifetime ||
+                stamp * 1000000 <= lastPTS)
+                return;
+            captured = MIN(stamp, captured);
+        }
+        int64_t pts = MAX((int64_t)(captured * 1000000), lastPTS + 1);
         lastPTS = pts;
         NSDictionary *attrs = atomic_exchange(&needsKey, false)
                                   ? @{(__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame : @YES}
@@ -231,7 +298,55 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
 - (void)followDesktop:(SCContentFilter *)filter size:(CGSize)size {
     [self followID:MWDesktopID size:size window:nil filter:filter];
 }
+- (BOOL)followLogin:(SCContentFilter *)filter size:(CGSize)size epoch:(uint32_t)epoch
+             valid:(BOOL (^)(void))valid {
+    [self stop];
+    if (!filter || !epoch || !valid || !valid() || !MWValidVideoSize(size.width, size.height) ||
+        size.width > MWLoginWidth || size.height > MWLoginHeight)
+        return NO;
+    Stream *v = [Stream new];
+    v.width = size.width;
+    v.height = size.height;
+    v.wid = MWLoginID;
+    v.epoch = epoch;
+    v.loginValid = valid;
+    v.lease = now();
+    if (![v open:filter queue:_queue]) {
+        [v shutdown:_queue];
+        return NO;
+    }
+    _current = v;
+    return YES;
+}
+- (BOOL)loginReady {
+    return [_current loginActive] && MWLoginFresh(_current.lastSent, now());
+}
+- (uint32_t)loginSequence {
+    return [self loginReady] ? atomic_load(&_current->encoded) : 0;
+}
+- (BOOL)renewLogin {
+    Stream *v = _current;
+    if (![v loginActive])
+        return NO;
+    v.lease = now();
+    // A static screen may stop producing samples. Request a fresh frame on the
+    // same filtered stream. Never advance freshness by replaying a cached frame.
+    double age = now() - MAX(v.started, v.lastSent);
+    if (age > MWLoginLifetime)
+        return NO;
+    if (age > .45 && now() - v.refreshed > .4) {
+        v.refreshed = now();
+        v->needsKey = YES;
+        [v.sc updateConfiguration:v.loginConfig completionHandler:^(NSError *error) {
+            if (error)
+                v->stale = YES;
+        }];
+    }
+    return YES;
+}
 - (void)followID:(uint32_t)num size:(CGSize)size window:(SCWindow *)w filter:(SCContentFilter *)filter {
+    if (num == MWLoginID)
+        return;
     int width = (int)size.width, height = (int)size.height;
     if (!MWValidVideoSize(width, height))
         return;

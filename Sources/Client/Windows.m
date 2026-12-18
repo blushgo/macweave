@@ -1,3 +1,4 @@
+#import "VideoSurface.h"
 #import "Windows.h"
 #import "Desktop.h"
 #import "DesktopView.h"
@@ -402,11 +403,7 @@ static __weak Twin *transitioning;
     if (!_surface) {
         _surface = [[Surface alloc] initWithFrame:root.bounds];
         _surface.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        _surface.wantsLayer = YES;
-        _player = [AVSampleBufferDisplayLayer layer];
-        _player.videoGravity = self.desktop ? AVLayerVideoGravityResizeAspect : AVLayerVideoGravityResize;
-        _player.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
-        [_surface.layer addSublayer:_player];
+        _player = MWAttachPlayer(_surface, self.desktop);
         [root addSubview:_surface];
     }
     if (_surface.hidden || [(Canvas *)root image]) {
@@ -414,13 +411,7 @@ static __weak Twin *transitioning;
         [(Canvas *)root setImage:nil];
     }
     _surface.frame = root.bounds;
-    _player.frame = _surface.bounds;
-    if (_player.status == AVQueuedSampleBufferRenderingStatusFailed)
-        [_player flush];
-    [_player enqueueSampleBuffer:s];
-    // The video lives in a child layer. Mark its backing view dirty as well so
-    // the compositor updates the window while its AppKit controls are static.
-    [_surface setNeedsDisplayInRect:NSMakeRect(0, 0, 1, 1)];
+    MWPresentVideo(_surface, _player, s);
     [CATransaction commit];
     [self reveal];
 }

@@ -371,7 +371,7 @@ static BOOL presentLogin(void) {
 }
 static void awaitUnlock(NSDictionary *packet, BOOL initial) {
     remoteLocked = YES;
-    canViewLogin = [packet[@"loginView"] isEqual:@YES];
+    canViewLogin = [packet[@"loginView"] isEqual:@YES] && [packet[@"loginVideo"] isEqual:@YES];
     waiting = YES;
     tries = 0;
     state = @"远程 Mac 已锁屏";
@@ -978,6 +978,13 @@ static void position(void) {
     [w still:data];
 }
 - (void)present:(CMSampleBufferRef)s header:(MWHeader)h {
+    if (h.kind == MWLoginVideo) {
+        if (remoteLocked && canViewLogin && !shuttingDown && h.wid == MWLoginID)
+            [loginWindow present:s epoch:h.epoch sequence:h.sequence];
+        return;
+    }
+    if (remoteLocked || h.kind != MWVideo)
+        return;
     Twin *w = h.wid == MWDesktopID ? desktopWindow() : twins[@(h.wid)];
     if (h.wid == MWDesktopID && (!desktopLive() || isLocked()))
         return;

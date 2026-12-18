@@ -11,6 +11,9 @@ int main(void) {
             assert(MWCanPost(NO, op) && !MWCanPost(YES, op));
         }
         assert(MWCanPost(NO, @"ping") && MWCanPost(YES, @"ping"));
+        assert(MWLoginEpoch(@17) == 17 && MWLoginEpoch(@(UINT32_MAX)) == UINT32_MAX);
+        for (id n in @[@0, @YES, @(-1), @1.5, @0x100000000ULL, @"1", NSNull.null])
+            assert(!MWLoginEpoch(n));
         assert(MWLoginKey(@0, @0) && MWLoginKey(@51, @0) && MWLoginKey(@36, @0));
         assert(MWLoginKey(@42, @(kCGEventFlagMaskShift)));
         assert(!MWLoginKey(@3, @(kCGEventFlagMaskCommand)) && !MWLoginKey(@3, @(kCGEventFlagMaskControl)));
