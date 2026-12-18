@@ -1,4 +1,5 @@
 #import "Catalog.h"
+#import "Candidates.h"
 #import "DesktopSource.h"
 #import "Access.h"
 #import "WindowDiscovery.h"
@@ -42,7 +43,14 @@ static SCDisplay *screenFor(CGRect r, NSArray *displays) {
     }
     return best;
 }
-static NSDictionary *catalog(SCShareableContent *c) {
+// The main queue owns mode changes. The SSH writer also checks the mode
+// before sending any queued per-window video or preview.
+static atomic_bool syncing;
+BOOL syncingWindows(void) {
+    return syncing;
+}
+static NSDictionary *catalog(SCShareableContent *c, BOOL mirrors) {
+    pid_t current = active();
     NSMutableArray *rows = [NSMutableArray array];
     NSMutableDictionary *map = [NSMutableDictionary dictionary], *owners = [NSMutableDictionary dictionary],
                         *refs = [NSMutableDictionary dictionary];
@@ -50,7 +58,8 @@ static NSDictionary *catalog(SCShareableContent *c) {
     NSMutableDictionary *parents = [NSMutableDictionary dictionary], *kinds = [NSMutableDictionary dictionary];
     for (SCWindow *w in c.windows) {
         pid_t p = w.owningApplication.processID;
-        if (p <= 1 || p == getpid() || w.windowID == MWDesktopID || !goodRect(w.frame))
+        if ((!mirrors && (!MWDesktopAllowed || p != current || !w.isOnScreen)) ||
+            p <= 1 || p == getpid() || w.windowID == MWDesktopID || !goodRect(w.frame))
             continue;
         NSRunningApplication *a = owners[@(p)] ?: [NSRunningApplication runningApplicationWithProcessIdentifier:p];
         if (!eligible(a))
@@ -59,7 +68,6 @@ static NSDictionary *catalog(SCShareableContent *c) {
         map[@(w.windowID)] = w;
         [ids addObject:@(w.windowID)];
     }
-    pid_t current = active();
     unsigned focus = 0;
     for (NSRunningApplication *a in owners.allValues) {
         pid_t p = a.processIdentifier;
@@ -69,7 +77,7 @@ static NSDictionary *catalog(SCShareableContent *c) {
         collectAXWindows(p, a.hidden, app, map, ids, refs, parents, kinds);
     }
     NSMutableSet *visibleSpaces = [NSMutableSet set], *fullSpaces = [NSMutableSet set];
-    for (NSDictionary *d in spacesFor(nil)) {
+    for (NSDictionary *d in mirrors ? spacesFor(nil) : @[]) {
         NSDictionary *current = d[@"Current Space"];
         NSNumber *selected = current[@"id64"] ?: current[@"ManagedSpaceID"];
         if (selected)
@@ -82,6 +90,8 @@ static NSDictionary *catalog(SCShareableContent *c) {
     }
     unsigned front = 0;
     for (NSNumber *k in ids) {
+        if (!mirrors && k.unsignedIntValue != focus)
+            continue;
         SCWindow *w = map[k];
         id ax = refs[k];
         pid_t p = w.owningApplication.processID;
@@ -91,7 +101,7 @@ static NSDictionary *catalog(SCShareableContent *c) {
         if (!a)
             continue;
         BOOL remoteSpace = NO, fullSpace = NO;
-        if (w && (!w.isOnScreen || !ax)) {
+        if (mirrors && w && (!w.isOnScreen || !ax)) {
             for (NSNumber *s in spacesFor(k)) {
                 if ([fullSpaces containsObject:s])
                     fullSpace = YES;
@@ -121,6 +131,13 @@ static NSDictionary *catalog(SCShareableContent *c) {
             full = NO;
         if (refs[k] && p == current && k.unsignedIntValue == focus && !mini && !a.hidden)
             front = focus;
+        if (!mirrors) {
+            // Desktop key events still require the exact window and process.
+            // Never read the title, traffic lights or menus just for this.
+            if (front)
+                [rows addObject:@{@"id":k, @"pid":@(p), @"display":@(d.displayID), @"ax":@YES}];
+            continue;
+        }
         NSString *name = a.localizedName ?: @"远程应用";
         NSString *title = w.title ?: av(ax, @"AXTitle");
         if (![title isKindOfClass:NSString.class] || !title.length)
@@ -195,7 +212,7 @@ static void update(NSDictionary *result) {
     for (NSDictionary *r in rows) {
         NSNumber *k = r[@"id"];
         indexed[k] = r;
-        if (![r[@"mini"] boolValue] && ![r[@"hidden"] boolValue] && windows[k])
+        if (syncing && ![r[@"mini"] boolValue] && ![r[@"hidden"] boolValue] && windows[k])
             [keys addObject:k];
     }
     byID = indexed;
@@ -216,7 +233,7 @@ static void update(NSDictionary *result) {
                             !targetFocused(audioPID.intValue, f.unsignedIntValue)))
         stopAudio();
     [desktop update:result[@"content"] lane:lane];
-    if (desktop.mode != MWViewLive)
+    if (syncing && desktop.mode != MWViewLive)
         [lane follow:windows[f] scale:2];
     NSDictionary *stats = lane.stats;
     unsigned drops = [stats[@"dropped"] unsignedIntValue];
@@ -235,14 +252,16 @@ static void update(NSDictionary *result) {
     notifyClient(@{
         @"event" : @"list",
         @"seq" : @(++sequence),
-        @"rows" : rows,
+        @"syncWindows" : @(syncingWindows()),
+        @"rows" : syncing ? rows : @[],
+        @"focusPID" : indexed[currentID][@"pid"] ?: @0,
         @"front" : currentID,
         @"video" : stats,
         @"desktop" : desktop.info,
         @"extra" : @(extraDisplays())
     });
     pid_t p = [indexed[currentID][@"pid"] intValue];
-    if (p > 1 && !reading && now() - lastMenu > 1) {
+    if (syncing && p > 1 && !reading && now() - lastMenu > 1) {
         lastMenu = now();
         reading = YES;
         NSNumber *who = currentID;
@@ -250,7 +269,7 @@ static void update(NSDictionary *result) {
             NSArray *tree = menuTreeFor(p);
             dispatch_async(dispatch_get_main_queue(), ^{
                 reading = NO;
-                if (!lane || isLocked() || ![currentID isEqual:who] || [previous isEqual:tree])
+                if (!lane || !syncing || isLocked() || ![currentID isEqual:who] || [previous isEqual:tree])
                     return;
                 previous = tree;
                 notifyClient(@{@"event" : @"menus", @"id" : who, @"pid" : @(p), @"items" : tree});
@@ -262,20 +281,27 @@ static void scan(void) {
     if (scanning || !lane || isLocked())
         return;
     scanning = YES;
+    BOOL mirrors = syncing;
+    // Both modes need the same set of protected processes for the desktop
+    // filter. Limit the window scan inside catalog() without resetting the display.
     [SCShareableContent
         getShareableContentExcludingDesktopWindows:YES
                                onScreenWindowsOnly:NO
                                  completionHandler:^(SCShareableContent *c, NSError *e) {
                                      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                                         NSDictionary *state = c && !e && !isLocked() ? catalog(c) : nil;
+                                         NSDictionary *state = c && !e && !isLocked() ? catalog(c, mirrors) : nil;
                                          dispatch_async(dispatch_get_main_queue(), ^{
                                              scanning = NO;
-                                             update(state);
+                                             if (mirrors == syncing)
+                                                 update(state);
+                                             else
+                                                 scan();
                                          });
                                      });
                                  }];
 }
-void startCatalog(void) {
+void startCatalog(BOOL syncWindows) {
+    syncing = syncWindows;
     lane = [VideoLane new];
     desktop = [MWDesktopSource new];
     scan();
@@ -283,7 +309,7 @@ void startCatalog(void) {
         scan();
     });
     repeat(.12, ^{
-        if (!lane || !previews.count || isLocked())
+        if (!lane || !syncing || !previews.count || isLocked())
             return;
         if (congested()) {
             busyUntil = now() + .8;
@@ -321,6 +347,28 @@ void request(NSDictionary *d) {
     NSString *t = d[@"op"];
     if (!lane || ![t isKindOfClass:NSString.class])
         return;
+    if ([t isEqual:@"syncWindows"]) {
+        id enabled = d[@"enabled"];
+        if (![enabled isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)enabled) != CFBooleanGetTypeID() ||
+            [enabled boolValue] == syncing)
+            return;
+        syncing = [enabled boolValue];
+        if (!syncing) {
+            stopAudio();
+            if (desktop.mode != MWViewLive) {
+                [lane stop];
+                releaseInput();
+            } else {
+                stopCandidates();
+            }
+            previews = previous = nil;
+            refreshed = nil;
+            warmID = warmPID = previousID = nil;
+            lastMenu = 0;
+        }
+        scan();
+        return;
+    }
     if ([t isEqual:@"idr"]) {
         [lane keyframe];
         return;
@@ -346,6 +394,8 @@ void request(NSDictionary *d) {
         [desktop input:d focused:currentID row:byID[currentID] window:refs[currentID]];
         return;
     }
+    if (!syncing)
+        return;
     if ([t isEqual:@"dockIcon"]) {
         NSNumber *key = d[@"id"];
         if ([key isKindOfClass:NSNumber.class] && !congested()) {

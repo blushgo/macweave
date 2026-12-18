@@ -13,7 +13,7 @@
     atomic_uint inputGeneration;
     double idr;
 }
-- (void)openEndpoint:(MWEndpoint *)endpoint {
+- (void)openEndpoint:(MWEndpoint *)endpoint syncWindows:(BOOL)enabled {
     writer = dispatch_queue_create("macweave.ssh.input", DISPATCH_QUEUE_SERIAL);
     ssh = [NSTask new];
     ssh.executableURL = [NSURL fileURLWithPath:@"/usr/bin/ssh"];
@@ -32,7 +32,7 @@
         return;
     }
     [self post:@{@"op" : @"hello", @"v" : @(MWProtocolVersion), @"waitForUnlock" : @YES, @"loginView" : @YES,
-                 @"loginVideo" : @YES}];
+                 @"loginVideo" : @YES, @"syncWindows" : @(enabled)}];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         [self read:endpoint];
     });

@@ -10,7 +10,9 @@ static int starts, stops, inputs, loginRequests;
 static int holds, releases;
 void MWBeginUnlockHandoff(void) { holds++; }
 void MWEndUnlockHandoff(void) { releases++; }
-void startCatalog(void) { starts++; }
+static BOOL syncing;
+BOOL syncingWindows(void) { return syncing; }
+void startCatalog(BOOL enabled) { syncing = enabled; starts++; }
 void endCatalog(void) { stops++; }
 void releaseInput(void) {}
 void shutdownDisplays(void) {}
@@ -56,13 +58,18 @@ int main(int argc, char **argv) {
         reader = p[0];
         output = p[1];
         writer = dispatch_queue_create("test.lock", DISPATCH_QUEUE_SERIAL);
-        lockedSignal = ![scenario isEqual:@"live"];
+        BOOL desktopOnly = [scenario isEqual:@"desktop"];
+        lockedSignal = !desktopOnly && ![scenario isEqual:@"live"];
         MWDesktopAllowed = ![scenario isEqual:@"private"];
         BOOL optIn = ![scenario isEqual:@"default"], viewer = ![scenario isEqual:@"legacy"];
         [NSUserDefaults.standardUserDefaults registerDefaults:@{MWAllowLogin : @(optIn)}];
         BOOL video = ![scenario isEqual:@"still"];
         BOOL allowed = optIn && viewer && video && MWDesktopAllowed;
-        handle(@{@"op" : @"hello", @"v" : @1, @"waitForUnlock" : @YES, @"loginView" : @(viewer), @"loginVideo":@(video)});
+        NSMutableDictionary *hello = [@{@"op":@"hello", @"v":@1, @"waitForUnlock":@YES,
+                                        @"loginView":@(viewer), @"loginVideo":@(video)} mutableCopy];
+        if (desktopOnly)
+            hello[@"syncWindows"] = @NO;
+        handle(hello);
         NSDictionary *reply = expect(@"hello");
         assert([reply[@"holding"] boolValue] == lockedSignal);
         assert([reply[@"loginVideo"] boolValue] == allowed);
@@ -70,6 +77,17 @@ int main(int argc, char **argv) {
         assert([reply[@"unlockAccount"] isEqual:(allowed ? NSUserName() : @"")]);
         if (!lockedSignal) {
             assert(phase == MWStreaming && starts == 1);
+            assert([reply[@"windowSync"] isEqual:@YES] && syncing == !desktopOnly);
+            NSData *preview = pack((MWHeader){.kind=MWPreview, .wid=7, .epoch=1}, [NSMutableData dataWithLength:1]);
+            dispatch_suspend(writer);
+            assert(sendPacket(preview) == !desktopOnly);
+            notifyClient(@{@"event":@"list", @"syncWindows":@YES, @"rows":@[@"stale"]});
+            notifyClient(@{@"event":@"menus"});
+            syncing = NO;
+            assert(!sendPacket(preview));
+            notifyClient(@{@"event":@"list", @"syncWindows":@NO, @"rows":@[]});
+            dispatch_resume(writer);
+            assert([expect(@"list")[@"syncWindows"] isEqual:@NO]);
             assert(!holds);
             handle(@{@"op":@"unlockHandoff"});
             handle(@{@"op":@"unlockHandoff"});
@@ -88,7 +106,7 @@ int main(int argc, char **argv) {
         }
         assert(phase == MWWaitingForUnlock);
         handle(@{@"op":@"unlockHandoff"});
-        assert(holds == ([scenario isEqual:@"live"] ? 1 : 0));
+        assert(holds == ((desktopOnly || [scenario isEqual:@"live"]) ? 1 : 0));
         assert(!sendPacket(message(@{@"event" : @"list"})));
         for (NSString *op in @[@"key", @"move", @"menu", @"lang", @"transfer", @"appAudio", @"loginPress"])
             handle(@{@"op" : op});

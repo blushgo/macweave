@@ -13,7 +13,7 @@
 @interface Link : NSObject
 @property(weak) id<LinkEvents> delegate;
 @property(nonatomic, readonly, copy) NSString *unlockBinding;
-- (void)openEndpoint:(MWEndpoint *)endpoint;
+- (void)openEndpoint:(MWEndpoint *)endpoint syncWindows:(BOOL)enabled;
 - (void)pauseInput;
 - (void)post:(NSDictionary *)msg;
 - (void)close;

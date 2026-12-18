@@ -14,7 +14,9 @@
 static NSMutableDictionary<NSNumber *, Twin *> *twins;
 static NSNumber *front, *lastFront;
 static NSArray *remoteMenus;
-static NSDictionary *video;
+static NSDictionary *video, *desktopFocus;
+static BOOL syncWindows = YES, hostSupportsSync;
+static NSString *const MWDisableWindowSync = @"DisableWindowSync";
 static Link *linkSession;
 static double live, lastBeat, lastFrame, nextTry, sampleTime, lastRequest;
 static int delivered, tries, menuDepth, extra, latestSeq;
@@ -84,15 +86,17 @@ BOOL authorized(Twin *w) {
         return NO;
     if (w.desktop)
         return w == desktopWindow() && desktopReadyForInput(video);
-    if ([w.row[@"parent"] unsignedIntValue] && !w.parentWindow)
+    if (!syncWindows || ([w.row[@"parent"] unsignedIntValue] && !w.parentWindow))
         return NO;
     return !desktopLive() && [w.row[@"ax"] boolValue] && [w.row[@"id"] isEqual:front] && now() - w.seen < 1.7;
 }
 static void transmit(Twin *w, NSString *op, NSDictionary *data) {
     if (w.desktop) {
-        desktopEvent(op, data, twins[front].row);
+        desktopEvent(op, data, desktopFocus);
         return;
     }
+    if (!syncWindows || !w.row)
+        return;
     NSMutableDictionary *m = [@{@"op" : op, @"id" : w.row[@"id"], @"pid" : w.row[@"pid"]} mutableCopy];
     if (data)
         [m addEntriesFromDictionary:data];
@@ -122,7 +126,7 @@ void focusWindow(Twin *w, BOOL restore) {
         updateDesktopMode();
         return;
     }
-    if (!w.row || !connected || applying || !NSApp.active || w.changing || now() - live > 2 ||
+    if (!syncWindows || !w.row || !connected || applying || !NSApp.active || w.changing || now() - live > 2 ||
         (![w.row[@"ax"] boolValue] && ![w.row[@"otherSpace"] boolValue]))
         return;
     Twin *modal = twins[front];
@@ -170,7 +174,7 @@ static void pickWindow(Twin *w) {
 }
 static void updateDock(void) {
     dock.peerName = endpoint.user.capitalizedString;
-    if (connected && !remoteLocked && MWDockEnabled())
+    if (syncWindows && connected && !remoteLocked && MWDockEnabled())
         [dock update:[twins.allValues valueForKey:@"row"] front:front];
     else {
         pendingDockWindow = nil;
@@ -184,21 +188,28 @@ static void completeDockSelection(void) {
         w.row && twins[w.row[@"id"]] == w && MWDockEnabled() && !isLocked())
         pickWindow(w);
 }
-static void resetWindows(void) {
-    canListen = NO;
+// Retire local mirrors only. Discard bypasses remote close/minimize actions.
+static void discardMirrors(void) {
     pendingDockWindow = nil;
     [dock reset];
-    laneEpoch = 0;
     applying = YES;
-    releaseKeys();
-    resetDesktop();
+    if (!armed.desktop || !connected)
+        releaseKeys();
     for (Twin *w in twins.allValues)
         [w discard];
     [twins removeAllObjects];
     applying = NO;
     remoteMenus = nil;
-    front = nil;
     lastFront = nil;
+    updateMenus();
+}
+static void resetWindows(void) {
+    canListen = hostSupportsSync = NO;
+    laneEpoch = 0;
+    discardMirrors();
+    resetDesktop();
+    front = nil;
+    desktopFocus = nil;
     video = nil;
     delivered = 0;
     extra = 0;
@@ -225,10 +236,21 @@ static void displayStatus(void) {
                                  : @"通过已配对的 SSH 直连\n连接时自动同步窗口，退出后释放远程会话。";
     NSString *hint =
         note ?: (connected ? @"在「远程窗口」菜单可切换和还原远程窗口。" : @"请保持本机解锁，远程 Mac 已登录。");
+    if (connected && !syncWindows) {
+        summary = @"窗口同步已关闭";
+        detail = desktopTitle() ? [NSString stringWithFormat:@"仅显示远程桌面\n%@", delivery ?: @"正在连接桌面…"]
+                                : @"远端尚未提供主屏画面。\n可开启窗口同步，单独查看共享窗口。";
+        hint = hostSupportsSync ? @"在 MacWeave 菜单中开启「同步远程窗口」即可恢复独立窗口。"
+                                : @"旧版 Host 仍可能发送独立窗口数据。请更新远端应用。";
+    } else if (!connected && !waiting && !syncWindows) {
+        detail = @"通过已配对的 SSH 直连\n连接后只显示远程桌面。";
+    }
     if (remoteLocked) {
         summary = @"SSH 已连接  ·  正在等待解锁";
         detail = canViewLogin ? @"可查看远程 Mac 的系统登录界面，也可在此等待。\n解锁后会自动恢复窗口和键鼠控制。"
                               : @"远端未启用锁屏交互。请在远程 Mac 上解锁。\n解锁后会自动恢复窗口和键鼠控制。";
+        if (!syncWindows)
+            detail = canViewLogin ? @"可打开系统登录界面。解锁后只显示远程桌面。" : @"解锁后只显示远程桌面。";
         hint = @"点击「断开连接」可停止等待。";
     }
     if (!endpoint) {
@@ -245,6 +267,8 @@ static void displayStatus(void) {
              needsSetup:!endpoint];
     if (remoteLocked && canViewLogin)
         [status offerLogin];
+    else if (connected && !syncWindows)
+        [status offerDesktopOnly:desktopTitle() != nil];
 }
 void showStatus(void) {
     displayStatus();
@@ -303,15 +327,19 @@ static void menus(void) {
     NSString *label = autoUnlock.enrolled && !autoUnlock.enabled ? @"连接时自动解锁（已暂停）…" : @"连接时自动解锁…";
     add(app, label, @selector(editUnlock:), @"").state =
         autoUnlock.enabled ? NSControlStateValueOn : NSControlStateValueOff;
-    add(app, @"在程序坞中显示远程应用", @selector(toggleDock:), @"").state =
-        MWDockEnabled() ? NSControlStateValueOn : NSControlStateValueOff;
+    NSMenuItem *sync = add(app, @"同步远程窗口", @selector(toggleWindowSync:), @"");
+    sync.state = syncWindows ? NSControlStateValueOn : NSControlStateValueOff;
+    sync.enabled = !waiting;
+    NSMenuItem *icons = add(app, @"在程序坞中显示远程应用", @selector(toggleDock:), @"");
+    icons.enabled = syncWindows;
+    icons.state = syncWindows && MWDockEnabled() ? NSControlStateValueOn : NSControlStateValueOff;
     add(app, @"连接远程 Mac", @selector(connect:), @"").enabled = endpoint && !connected && !waiting;
     add(app, @"断开连接", @selector(stop:), @"").enabled = connected || waiting || nextTry > 0;
     [app addItem:NSMenuItem.separatorItem];
     add(app, @"隐藏 MacWeave", @selector(hideApp:), @"h");
     add(app, @"退出 MacWeave", @selector(quit:), @"q");
     Twin *w = keyTwin();
-    if (connected && canListen) {
+    if (connected && syncWindows && canListen) {
         NSMenuItem *audio = add(app, audioToken ? @"停止收听" : @"收听当前应用的声音…", @selector(listen:), @"");
         audio.enabled = audioToken || (authorized(w) && !w.desktop && !MWTransient(w.row));
     }
@@ -429,7 +457,7 @@ static void start(BOOL explicitConnect) {
     sampleTime = now();
     linkSession = [Link new];
     linkSession.delegate = controller;
-    [linkSession openEndpoint:endpoint];
+    [linkSession openEndpoint:endpoint syncWindows:syncWindows];
     updateMenus();
     displayStatus();
 }
@@ -483,9 +511,24 @@ static void listing(NSDictionary *msg) {
         else if (armed && ![armed.row[@"id"] isEqual:selected] && now() - lastRequest > .65)
             releaseKeys();
     }
+    // The desktop has its own input route. Keep its checked identity even
+    // when there is no mirror, and support older hosts with only a row list.
+    NSArray *rows = msg[@"rows"];
+    NSNumber *pid = msg[@"focusPID"];
+    if (!pid)
+        for (NSDictionary *row in rows)
+            if ([row[@"id"] isEqual:front]) {
+                pid = row[@"pid"];
+                break;
+            }
+    desktopFocus = front && pid.intValue > 1 ? @{@"id":front, @"pid":pid} : nil;
     video = msg[@"video"];
     extra = [msg[@"extra"] intValue];
-    for (NSDictionary *r in msg[@"rows"]) {
+    if (!syncWindows || [msg[@"syncWindows"] isEqual:@NO]) {
+        applying = NO;
+        return;
+    }
+    for (NSDictionary *r in rows) {
         NSNumber *k = r[@"id"];
         if (!k || [k isEqual:@(MWDesktopID)] || !goodRect(unpack(r[@"rect"])))
             continue;
@@ -665,7 +708,7 @@ static void position(void) {
         return;
     }
     [status orderOut:nil];
-    if (desktopWindow())
+    if (desktopWindow() || (!syncWindows && desktopTitle()))
         showDesktop();
     else
         raiseLocally(twins[front] ?: twins.allValues.firstObject);
@@ -712,7 +755,33 @@ static void position(void) {
     transmit(w, @"appAudio", @{@"token" : audioToken});
     updateMenus();
 }
+- (void)toggleWindowSync:(id)sender {
+    if (waiting || remoteLocked || shuttingDown)
+        return;
+    syncWindows = !syncWindows;
+    [NSUserDefaults.standardUserDefaults setBool:!syncWindows forKey:MWDisableWindowSync];
+    if (connected) {
+        if (!syncWindows)
+            discardMirrors();
+        if (hostSupportsSync)
+            [linkSession post:@{@"op":@"syncWindows", @"enabled":@(syncWindows)}];
+        if (!syncWindows) {
+            if (desktopTitle()) {
+                [status orderOut:nil];
+                showDesktop();
+            } else {
+                showStatus();
+            }
+        } else if (!desktopWindow()) {
+            started = NO;
+        }
+    }
+    updateMenus();
+    displayStatus();
+}
 - (void)toggleDock:(id)sender {
+    if (!syncWindows)
+        return;
     MWSetDockEnabled(!MWDockEnabled());
     updateDock();
     updateMenus();
@@ -733,6 +802,7 @@ static void position(void) {
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
     signal(SIGPIPE, SIG_IGN);
+    syncWindows = ![NSUserDefaults.standardUserDefaults boolForKey:MWDisableWindowSync];
     twins = [NSMutableDictionary dictionary];
     NSURL *helpers = [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Contents/Helpers"];
     dock = [[MWDock alloc] initWithHelpers:helpers pick:^(pid_t pid, NSNumber *window, NSNumber *owner) {
@@ -911,6 +981,7 @@ static void position(void) {
         tries = 0;
         waiting = NO;
         connected = YES;
+        hostSupportsSync = [m[@"windowSync"] isEqual:@YES];
         if (handoff)
             [linkSession post:@{@"op":@"unlockHandoff"}];
         MWTransferStart(linkSession, m[@"transfer"]);
@@ -946,9 +1017,9 @@ static void position(void) {
         fail(@"远端窗口采集失败", YES);
         return;
     }
-    if ([event isEqual:@"candidates"] && connected && [m[@"id"] isEqual:front] && armed == twins[front])
+    if (syncWindows && [event isEqual:@"candidates"] && connected && [m[@"id"] isEqual:front] && armed == twins[front])
         showCandidates(armed, m);
-    if ([event isEqual:@"dockIcon"] && MWDockEnabled() && !isLocked()) {
+    if (syncWindows && [event isEqual:@"dockIcon"] && MWDockEnabled() && !isLocked()) {
         [dock receiveIcon:m];
         return;
     }

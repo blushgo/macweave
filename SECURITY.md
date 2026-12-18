@@ -26,6 +26,8 @@
 
 「同时共享主屏桌面和 Dock」默认关闭。开启后，有权登录该 SSH 用户的客户端可以看到和操作当前主屏，包括桌面文件、可见的通知、Dock 和菜单栏。独立窗口的筛选与菜单隐藏规则无法遮住整屏中的这些内容。桌面失焦时仍会低频传输预览。要停止整屏共享，请关闭桌面窗口。要对后续连接关闭此功能，请在发送端取消勾选并点「完成」，然后断开当前会话。此偏好由登录用户控制，无法限制已有此账号 shell 权限的人。
 
+客户端的「同步远程窗口」是显示偏好。两端更新后，关闭它会停发独立窗口画面和菜单，桌面输入仍需核对焦点窗口和进程标识。已共享的主屏画面仍可能包含应用、通知和系统弹窗。要限制可见范围，请在 Host 调整共享授权。
+
 ## 数据范围
 
 启用程序坞入口时，客户端按需接收远程应用图标。客户端只在内存中处理图标像素。入口是已签名组件的临时副本，文件名含应用名和远端用户名，不含文稿标题。入口退出时清理副本。系统历史可能保留名称，强制结束所有进程后也可能留下临时文件。
@@ -45,6 +47,8 @@ Host 中的排除列表按完整 Bundle ID 匹配，忽略大小写。非空时�
 ## Sharing the desktop
 
 Sharing the primary display is opt-in. When enabled, the connected viewer can see and operate the current desktop, Dock, menu bar, notifications and content omitted by individual window filters. A background desktop still receives periodic previews. Close the desktop viewer to stop that stream. Disable the option on the host and disconnect to end sharing across sessions. An account preference cannot restrict someone who already has shell access as that user.
+
+Window sync is a viewer preference. Updated peers stop sending individual window images and menus when it is off. Desktop input still checks the focused window and process IDs. The shared desktop can still show apps, notifications and dialogs. Limit access through the host sharing controls.
 
 ## Before connecting
 

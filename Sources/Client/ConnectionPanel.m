@@ -78,6 +78,10 @@
     primary.enabled = !waiting;
     secondary.title = (connected || waiting || retrying) ? @"断开连接" : @"退出";
 }
+- (void)offerDesktopOnly:(BOOL)available {
+    primary.title = available ? @"打开桌面" : @"开启窗口同步";
+    primary.action = available ? @selector(connect:) : @selector(toggleWindowSync:);
+}
 - (void)offerLogin {
     primary.title = @"查看锁屏";
     primary.action = @selector(viewLogin:);
@@ -87,7 +91,7 @@
 - (MWEndpoint *)editEndpoint:(MWEndpoint *)current {
     NSAlert *editor = [NSAlert new];
     editor.messageText = @"设置 MacWeave 连接";
-    editor.informativeText = @"使用已配对的 SSH 账号。连接后会显示远程 Mac 的所有可共享窗口，并允许操作这些窗口。";
+    editor.informativeText = @"使用已配对的 SSH 账号。在 MacWeave 菜单中选择是否同步远程应用的独立窗口。";
     [editor addButtonWithTitle:@"保存并连接"];
     [editor addButtonWithTitle:@"取消"];
     NSView *form = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 320, 157)];

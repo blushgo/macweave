@@ -47,9 +47,10 @@ static BOOL loginEnabled(void) {
 BOOL congested(void) {
     return phase != MWStreaming || queued > 5 * 1024 * 1024 || ended;
 }
-typedef NS_ENUM(int, MWDelivery) { MWStatus, MWDesktopData, MWLoginData };
+typedef NS_ENUM(int, MWDelivery) { MWStatus, MWDesktopData, MWWindowData, MWLoginData };
 static BOOL deliverable(MWDelivery kind) {
     return kind == MWStatus || (kind == MWDesktopData && phase == MWStreaming) ||
+           (kind == MWWindowData && phase == MWStreaming && syncingWindows()) ||
            (kind == MWLoginData && phase == MWWaitingForUnlock);
 }
 static BOOL enqueueChecked(NSData *data, MWDelivery kind, BOOL (^valid)(void)) {
@@ -72,10 +73,16 @@ BOOL sendLoginVideo(NSData *data, BOOL (^valid)(void)) {
     return valid && queued <= 5 * 1024 * 1024 && enqueueChecked(data, MWLoginData, valid);
 }
 BOOL sendPacket(NSData *data) {
-    return enqueue(data, MWDesktopData);
+    if (data.length < sizeof(MWHeader))
+        return NO;
+    const MWHeader *h = data.bytes;
+    return enqueue(data, h->kind != MWControl && h->wid != MWDesktopID ? MWWindowData : MWDesktopData);
 }
 void notifyClient(NSDictionary *d) {
-    sendPacket(message(d));
+    NSString *event = d[@"event"];
+    BOOL mirror = [d[@"syncWindows"] isEqual:@YES] || [event isEqual:@"menus"] || [event isEqual:@"dockIcon"] ||
+                  [event isEqual:@"candidates"] || [event isEqual:@"appAudio"];
+    enqueue(message(d), mirror ? MWWindowData : MWDesktopData);
 }
 static void stopSharing(void) {
     handoffDeadline = 0;
@@ -139,6 +146,7 @@ static void handle(NSDictionary *d) {
             @"locked" : @(locked),
             @"busy" : @(lock < 0),
             @"transfer" : @(phase == MWStreaming ? allowedTransfers() : 0),
+            @"windowSync" : @YES,
             @"appAudio" : @(phase == MWStreaming && MWAudioAllowed),
             @"holding" : @(phase == MWWaitingForUnlock),
             @"unlockAccount" : loginEnabled() ? NSUserName() : @"",
@@ -155,7 +163,7 @@ static void handle(NSDictionary *d) {
         if (phase == MWStreaming) {
             if (loginEnabled())
                 handoffDeadline = now() + 3;
-            startCatalog();
+            startCatalog(!d[@"syncWindows"] || [d[@"syncWindows"] isEqual:@YES]);
         }
         return;
     }

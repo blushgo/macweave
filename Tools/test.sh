@@ -18,8 +18,8 @@ xcrun clang "${flags[@]}" "${libs[@]}" Tests/SessionTests.m -o build/SessionTest
 build/SessionTests
 xcrun clang "${flags[@]}" "${libs[@]}" -framework Carbon -framework ApplicationServices \
   Tests/LockedChannelTests.m Sources/Host/TransferServer.m -o build/LockedChannelTests
-for scenario in default private legacy still locked live; do build/LockedChannelTests "$scenario"; done
-echo "OK: lock screen opt-in, channel isolation, permission loss and queue retirement."
+for scenario in default private legacy still locked live desktop; do build/LockedChannelTests "$scenario"; done
+echo "OK: lock screen opt-in, desktop-only transport, permission loss and queue retirement."
 client=()
 for file in Sources/Client/*.m; do
   [[ "$file" == Sources/Client/main.m ]] || client+=("$file")

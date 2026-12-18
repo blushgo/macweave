@@ -6,7 +6,24 @@
 #include <assert.h>
 
 static BOOL localLock, active;
-static int videoFrames;
+static int videoFrames, discarded;
+static BOOL disabled;
+static NSMutableArray *syncChanges;
+@interface TestPreferences : NSObject
+@end
+@implementation TestPreferences
++ (instancetype)standardUserDefaults { return [self new]; }
+- (void)setBool:(BOOL)value forKey:(NSString *)key {
+    assert([key isEqual:@"DisableWindowSync"]);
+    disabled = value;
+}
+- (BOOL)boolForKey:(NSString *)key { return disabled; }
+@end
+@interface TestMirror : NSObject
+@end
+@implementation TestMirror
+- (void)discard { discarded++; }
+@end
 static int presentations, dismissals, prepared, handoffs;
 
 @interface TestLink : Link
@@ -14,6 +31,8 @@ static int presentations, dismissals, prepared, handoffs;
 @implementation TestLink
 - (NSString *)unlockBinding { return @"synthetic"; }
 - (void)post:(NSDictionary *)message {
+    if ([message[@"op"] isEqual:@"syncWindows"])
+        [syncChanges addObject:message[@"enabled"]];
     if ([message[@"op"] isEqual:@"unlockHandoff"])
         handoffs++;
 }
@@ -29,6 +48,7 @@ static int presentations, dismissals, prepared, handoffs;
 @interface TestApplication : NSObject
 @end
 @implementation TestApplication
+- (void)activateIgnoringOtherApps:(BOOL)activate {}
 - (BOOL)isActive {
     return active;
 }
@@ -57,11 +77,13 @@ static TestApplication *app;
 - (void)tick {}
 @end
 
+#define NSUserDefaults TestPreferences
 #define main clientMain
 #define MWLoginWindow TestViewer
 #define isLocked() localLock
 #define NSApp ((NSApplication *)(id)app)
 #include "../Sources/Client/main.m"
+#undef NSUserDefaults
 #undef NSApp
 #undef main
 #undef MWLoginWindow
@@ -179,6 +201,37 @@ static void login(void) {
     }
 }
 
+static void windowSync(void) {
+    // No real connection, windows or persisted preferences.
+    assert(syncWindows);
+    active = YES;
+    waiting = YES;
+    linkSession = [TestLink new];
+    syncChanges = [NSMutableArray array];
+    [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@NO, @"windowSync":@YES,
+                          @"sc":@YES, @"ax":@YES}];
+    assert(connected && hostSupportsSync);
+    twins = [@{@3:[TestMirror new]} mutableCopy];
+    [controller toggleWindowSync:nil];
+    assert(disabled && !syncWindows && !twins.count && discarded == 1 && connected);
+    assert([syncChanges isEqual:@[@NO]]);
+    // Even a late list from an old host must not recreate a mirror. Desktop
+    // keys still need a valid identity from the row or a desktop-only list.
+    [controller receive:@{@"event":@"list", @"front":@3,
+                          @"rows":@[@{@"id":@3, @"pid":@5, @"rect":@[@0,@0,@300,@200]}]}];
+    assert(!twins.count && [desktopFocus[@"id"] isEqual:@3] && [desktopFocus[@"pid"] isEqual:@5]);
+    [controller receive:@{@"event":@"list", @"syncWindows":@NO, @"front":@4, @"focusPID":@7, @"rows":@[]}];
+    assert(!twins.count && [desktopFocus[@"id"] isEqual:@4] && [desktopFocus[@"pid"] isEqual:@7]);
+    [controller receive:@{@"event":@"list", @"front":@0, @"rows":@[]}];
+    assert(!desktopFocus && !twins.count);
+    [controller toggleWindowSync:nil];
+    assert(!disabled && syncWindows && connected && [syncChanges isEqual:(@[@NO,@YES])]);
+    disconnect();
+    [controller toggleWindowSync:nil];
+    assert(disabled && !syncWindows && syncChanges.count == 2);
+    [controller toggleWindowSync:nil];
+    assert(syncWindows && !disabled);
+}
 static void windows(void) {
     MWWindowShape normal = MWMirrorShape(@{}, NO);
     assert(normal.shadow && normal.radius > 0);
@@ -195,7 +248,8 @@ static void windows(void) {
 int main(void) {
     @autoreleasepool {
         login();
+        windowSync();
         windows();
-        puts("OK: foreground lock viewer, dismissal, recovery and mirror shape transitions.");
+        puts("OK: lock viewer, recovery, desktop-only focus, window sync and mirror shape transitions.");
     }
 }
