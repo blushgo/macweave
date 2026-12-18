@@ -8,7 +8,10 @@ typedef NS_ENUM(NSInteger, MWHomeMode) {
 };
 
 @interface MWConnectionPanel : NSWindow
+@property(nonatomic, copy) void (^deviceAction)(NSString *action, NSString *identifier);
 - (instancetype)initWithTarget:(id)target;
+- (void)renderDevices:(NSArray<NSDictionary *> *)rows selected:(NSString *)identifier;
+- (void)renderPreview:(NSImage *)picture locked:(BOOL)locked;
 - (void)renderDevice:(MWEndpoint *)endpoint
                 mode:(MWHomeMode)mode
                state:(NSString *)state
@@ -16,5 +19,4 @@ typedef NS_ENUM(NSInteger, MWHomeMode) {
                video:(NSString *)video
              latency:(NSString *)latency
                 hint:(NSString *)hint;
-- (MWEndpoint *)editEndpoint:(MWEndpoint *)current;
 @end

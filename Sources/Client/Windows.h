@@ -20,10 +20,29 @@ static inline MWWindowShape MWMirrorShape(NSDictionary *row, BOOL localFullScree
     return (MWWindowShape){10, YES};
 }
 
+@class Twin, MWDesktopView, MWTransferUI;
+@protocol MWWindowSession <NSObject>
+- (void)activateSession;
+- (void)updateVisibility;
+- (BOOL)isSelected;
+- (BOOL)preference:(NSString *)key;
+- (NSString *)displayName;
+- (MWDesktopView *)desktopView;
+- (MWTransferUI *)transfers;
+- (BOOL)authorized:(Twin *)w;
+- (BOOL)command:(Twin *)w op:(NSString *)op data:(NSDictionary *)data;
+- (void)focusWindow:(Twin *)w restore:(BOOL)restore;
+- (void)releaseKeys;
+- (void)afterTransition:(Twin *)changed;
+- (void)desktopDidClose;
+@end
+
 @interface Twin : NSWindow <NSWindowDelegate>
+// Window numbers and process ids are only unique within their owning session.
+@property(nonatomic, weak) id<MWWindowSession> session;
 @property(copy) NSDictionary *row;
 @property(readonly) BOOL desktop;
-@property BOOL changing, indirect, dragging, ready;
+@property BOOL changing, indirect, dragging, ready, currentFrame;
 @property double seen, holdFrame, transition;
 @property unsigned birth, epoch;
 @property(strong) AVSampleBufferDisplayLayer *player;
@@ -38,12 +57,6 @@ Twin *createTwin(NSDictionary *r);
 Twin *keyTwin(void);
 void syncChildWindows(NSDictionary<NSNumber *, Twin *> *twins);
 void installKeys(void);
-void focusWindow(Twin *w, BOOL restore);
 BOOL command(Twin *w, NSString *op, NSDictionary *data);
 BOOL authorized(Twin *w);
-void releaseKeys(void);
 void updateMenus(void);
-void afterTransition(Twin *changed);
-void showStatus(void);
-void desktopClosed(Twin *window);
-void updateDesktopMode(void);

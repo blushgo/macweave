@@ -1,9 +1,6 @@
 #pragma once
 #import <Foundation/Foundation.h>
 
-BOOL MWDockEnabled(void);
-void MWSetDockEnabled(BOOL enabled);
-
 typedef void (^MWDockPick)(pid_t helperPID, NSNumber *window, NSNumber *owner);
 
 @interface MWDock : NSObject

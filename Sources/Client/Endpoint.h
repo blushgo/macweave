@@ -1,6 +1,8 @@
 #pragma once
 #import <Foundation/Foundation.h>
 
+BOOL MWValidIPv4(NSString *value);
+
 // A connection has exactly three local settings. Authentication belongs to OpenSSH.
 @interface MWEndpoint : NSObject
 @property(nonatomic, readonly, copy) NSString *user;

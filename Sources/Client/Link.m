@@ -33,7 +33,8 @@
         return;
     }
     [self post:@{@"op" : @"hello", @"v" : @(MWProtocolVersion), @"waitForUnlock" : @YES, @"loginView" : @YES,
-                 @"loginVideo" : @YES, @"syncWindows" : @(enabled), @"profile" : MWPreferredVideo()}];
+                 @"loginVideo" : @YES, @"syncWindows" : @(enabled), @"profile" : self.profile ?: MWDefaultVideoProfile(),
+                 @"viewer" : NSProcessInfo.processInfo.hostName ?: @""}];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         [self read:endpoint];
     });

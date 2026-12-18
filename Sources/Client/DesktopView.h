@@ -2,19 +2,23 @@
 #import "Windows.h"
 #import "Desktop.h"
 
-Twin *desktopWindow(void);
-NSString *desktopTitle(void);
-void desktopList(NSDictionary *info, Link *session, NSString *user);
-void resetDesktop(void);
-void desktopDidClose(void);
-void showDesktop(void);
-BOOL desktopPending(void);
-BOOL stageBackgroundDesktop(void);
-BOOL desktopNeedsForeground(void);
-BOOL desktopReadyForInput(NSDictionary *video);
-void desktopEvent(NSString *op, NSDictionary *data, NSDictionary *focused);
-void desktopPreview(NSData *data, uint32_t token);
-BOOL desktopLive(void);
-BOOL desktopSpaceActive(void);
-void beginDesktopRestore(Twin *target);
-void finishDesktopRestore(Twin *front);
+@interface MWDesktopView : NSObject
+@property(nonatomic, weak) id<MWWindowSession> owner;
+- (Twin *)desktopWindow;
+- (NSString *)desktopTitle;
+- (BOOL)desktopLive;
+- (BOOL)desktopSpaceActive;
+- (BOOL)desktopPending;
+- (BOOL)stageBackgroundDesktop;
+- (BOOL)desktopNeedsForeground;
+- (void)beginDesktopRestore:(Twin *)target;
+- (void)finishDesktopRestore:(Twin *)front;
+- (void)updateDesktopMode;
+- (void)desktopClosed:(Twin *)w;
+- (void)resetDesktop;
+- (void)desktopList:(NSDictionary *)info session:(Link *)session user:(NSString *)user;
+- (void)showDesktop;
+- (BOOL)desktopReadyForInput:(NSDictionary *)video;
+- (void)desktopEvent:(NSString *)op data:(NSDictionary *)data focused:(NSDictionary *)focused;
+- (void)desktopPreview:(NSData *)data token:(uint32_t)token;
+@end

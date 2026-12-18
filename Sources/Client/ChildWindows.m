@@ -23,7 +23,7 @@ void syncChildWindows(NSDictionary<NSNumber *, Twin *> *twins) {
             if (child.visible)
                 [child orderOut:nil];
         }
-        if (!available || parent.changing || desktopSpaceActive())
+        if (!available || parent.changing || !parent.session.isSelected || parent.session.desktopView.desktopSpaceActive)
             continue;
         if (!CGRectEqualToRect(frame, child.frame))
             [child setFrame:frame display:YES];

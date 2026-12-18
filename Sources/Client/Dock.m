@@ -2,13 +2,6 @@
 #import "DockPipe.h"
 #include <fcntl.h>
 
-BOOL MWDockEnabled(void) {
-    return ![NSUserDefaults.standardUserDefaults boolForKey:@"HideRemoteAppsInDock"];
-}
-void MWSetDockEnabled(BOOL enabled) {
-    [NSUserDefaults.standardUserDefaults setBool:!enabled forKey:@"HideRemoteAppsInDock"];
-}
-
 @interface MWDockEntry : NSObject
 @property(strong) NSTask *task;
 @property(strong) NSNumber *window, *owner;
@@ -52,11 +45,12 @@ static int preference(NSDictionary *row, NSNumber *front, MWDockEntry *old) {
            (remembered ? 2 : 0) + (![row[@"parent"] intValue] ? 1 : 0);
 }
 
+// Bundled helper identities are shared across the process. Release a slot only after exit.
+static NSMutableIndexSet *available;
 @implementation MWDock {
     NSURL *directory;
     MWDockPick activate;
     NSMutableDictionary<NSString *, MWDockEntry *> *entries;
-    NSMutableIndexSet *available;
 }
 - (instancetype)initWithHelpers:(NSURL *)helpers pick:(MWDockPick)pick {
     self = [super init];
@@ -64,7 +58,8 @@ static int preference(NSDictionary *row, NSNumber *front, MWDockEntry *old) {
         directory = helpers;
         activate = [pick copy];
         entries = [NSMutableDictionary dictionary];
-        available = [NSMutableIndexSet indexSetWithIndexesInRange:NSMakeRange(1, MW_DOCK_SLOTS)];
+        if (!available)
+            available = [NSMutableIndexSet indexSetWithIndexesInRange:NSMakeRange(1, MW_DOCK_SLOTS)];
     }
     return self;
 }
@@ -92,10 +87,7 @@ static int preference(NSDictionary *row, NSNumber *front, MWDockEntry *old) {
         MWRemoveDockCopy(copy);
         events.fileHandleForReading.readabilityHandler = nil;
         dispatch_async(dispatch_get_main_queue(), ^{
-            MWDock *manager = weakSelf;
-            if (!manager)
-                return;
-            [manager->available addIndex:slot];
+            [available addIndex:slot];
             // Keep the entry until the app disappears. A manual Quit or a bad
             // helper must not cause a relaunch loop on every catalogue refresh.
             weakEntry.task = nil;

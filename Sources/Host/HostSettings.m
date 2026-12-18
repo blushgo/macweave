@@ -5,7 +5,7 @@
 #import "Login.h"
 #import <ApplicationServices/ApplicationServices.h>
 
-@interface MWHostPanel : NSObject <NSApplicationDelegate, NSWindowDelegate>
+@interface MWHostPanel : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate>
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) NSStatusItem *indicator;
 @property(nonatomic, copy) void (^stop)(void);
@@ -16,6 +16,8 @@
     NSArray<NSSwitch *> *_switches;
     NSTextField *_excluded, *_notice;
     NSUserDefaults *_defaults;
+    NSTimeInterval _connectedAt;
+    NSMenuItem *_session, *_viewer, *_sharing;
 }
 - (void)privacy:(NSButton *)sender {
     NSString *section = sender.tag ? @"Privacy_Accessibility" : @"Privacy_ScreenCapture";
@@ -110,22 +112,35 @@
     if (_stop)
         _stop();
 }
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    NSUInteger seconds = (NSUInteger)(NSProcessInfo.processInfo.systemUptime - _connectedAt);
+    _session.title = [NSString stringWithFormat:@"MacWeave Host · 已连接 %02lu:%02lu:%02lu",
+                                                seconds / 3600, seconds / 60 % 60, seconds % 60];
+    _viewer.title = MWViewerLabel.length ? [@"控制端（客户端自报） · " stringByAppendingString:MWViewerLabel]
+                                         : @"控制端 · 未提供名称";
+}
 - (void)update:(NSString *)detail {
     if (!_indicator) {
+        // One Host process serves one session. Lock and sharing changes keep the original start time.
+        _connectedAt = NSProcessInfo.processInfo.systemUptime;
         _indicator = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
         _indicator.button.image = [NSImage imageWithSystemSymbolName:@"display" accessibilityDescription:@"MacWeave Host"];
         _indicator.button.imagePosition = NSImageLeading;
         _indicator.button.title = @" MacWeave";
         NSMenu *menu = [NSMenu new];
         menu.autoenablesItems = NO;
-        [menu addItemWithTitle:@"MacWeave Host · 已连接" action:NULL keyEquivalent:@""].enabled = NO;
-        [menu addItemWithTitle:@"" action:NULL keyEquivalent:@""].enabled = NO;
+        menu.delegate = self;
+        _session = [menu addItemWithTitle:@"" action:NULL keyEquivalent:@""];
+        _viewer = [menu addItemWithTitle:@"" action:NULL keyEquivalent:@""];
+        _sharing = [menu addItemWithTitle:@"" action:NULL keyEquivalent:@""];
+        _session.enabled = _viewer.enabled = _sharing.enabled = NO;
+        [self menuNeedsUpdate:menu];
         [menu addItem:NSMenuItem.separatorItem];
         [menu addItemWithTitle:@"设置…" action:@selector(show:) keyEquivalent:@""].target = self;
         [menu addItemWithTitle:@"断开连接" action:@selector(disconnect:) keyEquivalent:@""].target = self;
         _indicator.menu = menu;
     }
-    [_indicator.menu itemAtIndex:1].title = detail;
+    _sharing.title = detail;
     _indicator.button.toolTip = [@"MacWeave Host · " stringByAppendingString:detail];
 }
 @end

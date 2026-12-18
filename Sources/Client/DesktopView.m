@@ -1,35 +1,36 @@
 #import "DesktopView.h"
 #import "Preferences.h"
 
-static Twin *window;
-static NSDictionary *source;
-static __weak Link *channel;
-static NSString *title;
-static MWViewMode requested;
-static uint32_t serial;
-static enum { AwaitingFrame, OrderedBehind, Presented } presentation;
-static BOOL dismissed;
-static __weak Twin *restoring;
-static double restoreUntil;
-
-Twin *desktopWindow(void) {
+@implementation MWDesktopView {
+    Twin *window;
+    NSDictionary *source;
+    __weak Link *channel;
+    NSString *title;
+    MWViewMode requested;
+    uint32_t serial;
+    enum { AwaitingFrame, OrderedBehind, Presented } presentation;
+    BOOL dismissed;
+    __weak Twin *restoring;
+    double restoreUntil;
+}
+- (Twin *)desktopWindow {
     return window;
 }
-NSString *desktopTitle(void) {
+- (NSString *)desktopTitle {
     return source ? title : nil;
 }
-BOOL desktopLive(void) {
+- (BOOL)desktopLive {
     return window && requested == MWViewLive;
 }
-BOOL desktopSpaceActive(void) {
+- (BOOL)desktopSpaceActive {
     return window && (window.changing || ((window.styleMask & NSWindowStyleMaskFullScreen) &&
                                            (window.keyWindow || window.onActiveSpace)));
 }
-BOOL desktopPending(void) {
+- (BOOL)desktopPending {
     return window && presentation == AwaitingFrame;
 }
-BOOL stageBackgroundDesktop(void) {
-    if (!desktopPending() || !window.ready || NSApp.active || NSApp.hidden || window.miniaturized || isLocked())
+- (BOOL)stageBackgroundDesktop {
+    if (![self desktopPending] || !window.ready || (NSApp.active && [_owner isSelected]) || NSApp.hidden || window.miniaturized || isLocked())
         return NO;
     // The first usable preview can finish opening without taking focus or
     // entering a new Space. Leave live input off until the desktop is selected.
@@ -37,18 +38,18 @@ BOOL stageBackgroundDesktop(void) {
     [window orderBack:nil];
     return YES;
 }
-BOOL desktopNeedsForeground(void) {
-    return desktopPending() || (presentation == OrderedBehind && window.keyWindow);
+- (BOOL)desktopNeedsForeground {
+    return [self desktopPending] || (presentation == OrderedBehind && window.keyWindow);
 }
 // A hidden mirror cannot take focus yet. Yield the desktop input route before
 // sending restore, then wait for the host to confirm this exact window.
-void beginDesktopRestore(Twin *target) {
+- (void)beginDesktopRestore:(Twin *)target {
     if (window.keyWindow) {
         restoring = target;
         restoreUntil = now() + 3;
     }
 }
-void finishDesktopRestore(Twin *front) {
+- (void)finishDesktopRestore:(Twin *)front {
     if (!restoring || restoring != front || !front.ready || !window.keyWindow || now() >= restoreUntil ||
         [front.row[@"hidden"] boolValue] || [front.row[@"mini"] boolValue])
         return;
@@ -58,14 +59,14 @@ void finishDesktopRestore(Twin *front) {
         [front deminiaturize:nil];
     [front makeKeyAndOrderFront:nil];
     front.indirect = NO;
-    updateDesktopMode();
+    [self updateDesktopMode];
 }
-void updateDesktopMode(void) {
+- (void)updateDesktopMode {
     if (!source || !channel)
         return;
-    if (restoring && (!NSApp.active || !window.keyWindow || !restoring.row || now() >= restoreUntil))
+    if (restoring && (!(NSApp.active && [_owner isSelected]) || !window.keyWindow || !restoring.row || now() >= restoreUntil))
         restoring = nil;
-    BOOL active = NSApp.active && !restoring && (desktopPending() || (window.keyWindow && !window.miniaturized));
+    BOOL active = (NSApp.active && [_owner isSelected]) && !restoring && ([self desktopPending] || (window.keyWindow && !window.miniaturized));
     MWViewMode next = !window ? MWViewOff : active ? MWViewLive : MWViewPreview;
     if (requested == next && !MWDesktopNeedsRefresh(source, requested, serial))
         return;
@@ -73,17 +74,17 @@ void updateDesktopMode(void) {
     [channel post:@{@"op" : @"view", @"display" : source[@"display"], @"rect" : source[@"rect"],
                     @"mode" : @(next), @"token" : @(++serial)}];
 }
-void desktopClosed(Twin *w) {
+- (void)desktopClosed:(Twin *)w {
     if (w != window)
         return;
     dismissed = YES;
-    releaseKeys();
+    [_owner releaseKeys];
     window = nil;
-    updateDesktopMode();
+    [self updateDesktopMode];
     updateMenus();
-    desktopDidClose();
+    [_owner desktopDidClose];
 }
-static void removeDisplay(void) {
+- (void)removeDisplay {
     Twin *old = window;
     restoring = nil;
     window = nil;
@@ -92,66 +93,67 @@ static void removeDisplay(void) {
     [old discard];
     updateMenus();
 }
-void resetDesktop(void) {
+- (void)resetDesktop {
     channel = nil;
     dismissed = NO;
     serial = 0;
-    removeDisplay();
+    [self removeDisplay];
 }
-static void createDesktop(void) {
+- (void)createDesktop {
     NSDictionary *row = @{@"id" : @(MWDesktopID), @"rect" : source[@"rect"], @"title" : title};
     presentation = AwaitingFrame;
     window = createTwin(row);
+    window.session = _owner;
     [window applyRow:row];
-    updateDesktopMode();
+    [self updateDesktopMode];
     updateMenus();
 }
-void desktopList(NSDictionary *info, Link *session, NSString *user) {
+- (void)desktopList:(NSDictionary *)info session:(Link *)session user:(NSString *)user {
     if (![info isKindOfClass:NSDictionary.class] || ![info[@"display"] isKindOfClass:NSNumber.class] ||
         ![info[@"display"] unsignedIntValue] || !goodRect(unpack(info[@"rect"]))) {
         if (source)
-            removeDisplay();
+            [self removeDisplay];
         return;
     }
     if (![info[@"display"] isEqual:source[@"display"]] || ![info[@"rect"] isEqual:source[@"rect"]]) {
         BOOL reopen = window != nil;
-        removeDisplay();
+        [self removeDisplay];
         channel = session;
-        title = [NSString stringWithFormat:@"%@ 桌面", user.length ? user.capitalizedString : @"远程"];
+        title = [NSString stringWithFormat:@"%@ 桌面", user.length ? user : @"远程"];
         source = info;
-        if (!dismissed && (reopen || !MWPreference(MWManualDesktop)))
-            createDesktop();
+        if (!dismissed && (reopen || ![_owner preference:MWManualDesktop]))
+            [self createDesktop];
         else
             updateMenus();
     } else {
         source = info;
     }
 }
-void showDesktop(void) {
+- (void)showDesktop {
     if (!source)
         return;
     if (!window) {
         dismissed = NO;
-        createDesktop();
+        [self createDesktop];
         return;
     }
     if (!window.ready)
         return;
-    BOOL fullscreen = presentation != Presented && !MWPreference(MWDesktopWindowed);
+    BOOL fullscreen = presentation != Presented && ![_owner preference:MWDesktopWindowed];
     presentation = Presented;
     if (window.miniaturized)
         [window deminiaturize:nil];
     [window makeKeyAndOrderFront:nil];
-    updateDesktopMode();
+    [self updateDesktopMode];
     if (fullscreen && !(window.styleMask & NSWindowStyleMaskFullScreen))
         [window toggleFullScreen:nil];
 }
-BOOL desktopReadyForInput(NSDictionary *video) {
-    return desktopLive() && presentation == Presented && window.visible && window.epoch &&
+- (BOOL)desktopReadyForInput:(NSDictionary *)video {
+    return [self desktopLive] && presentation == Presented && window.visible && window.epoch &&
            [source[@"mode"] isEqual:@(MWViewLive)] && [source[@"token"] isEqual:@(serial)] &&
            [video[@"id"] isEqual:@(MWDesktopID)] && [video[@"epoch"] isEqual:@(window.epoch)];
 }
-void desktopEvent(NSString *op, NSDictionary *data, NSDictionary *focused) {
+- (void)desktopEvent:(NSString *)op data:(NSDictionary *)data focused:(NSDictionary *)focused {
     NSMutableDictionary *event = [NSMutableDictionary dictionaryWithDictionary:data ?: @{}];
     event[@"op"] = op;
     event[@"id"] = focused[@"id"];
@@ -159,7 +161,8 @@ void desktopEvent(NSString *op, NSDictionary *data, NSDictionary *focused) {
     [channel post:@{@"op" : @"desktopInput", @"display" : source[@"display"],
                     @"token" : @(serial), @"event" : event}];
 }
-void desktopPreview(NSData *data, uint32_t token) {
+- (void)desktopPreview:(NSData *)data token:(uint32_t)token {
     if (window && token == serial && (requested == MWViewPreview || !window.ready))
         [window still:data];
 }
+@end

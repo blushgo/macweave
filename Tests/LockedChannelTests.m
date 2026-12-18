@@ -28,6 +28,9 @@ int claimSession(void) { return 1; }
 int relay(void) { abort(); }
 int sessionChannel(NSString *token, BOOL output) { abort(); }
 
+static int lockAttempts;
+static int simulateLock(void) { lockAttempts++; lockedSignal = YES; return 0; }
+#define MWLockProvider() ((int (*)(void))simulateLock)
 #define main hostAppMain
 #define isLocked() lockedSignal
 #define CGPreflightScreenCaptureAccess() trusted
@@ -67,7 +70,8 @@ int main(int argc, char **argv) {
         writer = dispatch_queue_create("test.lock", DISPATCH_QUEUE_SERIAL);
         BOOL desktopOnly = [scenario isEqual:@"desktop"];
         BOOL stopping = [scenario isEqual:@"stop"];
-        lockedSignal = !desktopOnly && !stopping && ![scenario isEqual:@"live"];
+        BOOL explicitLock = [scenario isEqual:@"exitLock"];
+        lockedSignal = !explicitLock && !desktopOnly && !stopping && ![scenario isEqual:@"live"];
         MWDesktopAllowed = ![scenario isEqual:@"private"];
         BOOL optIn = ![scenario isEqual:@"default"], viewer = ![scenario isEqual:@"legacy"];
         [NSUserDefaults.standardUserDefaults registerDefaults:@{MWAllowLogin : @(optIn)}];
@@ -77,6 +81,7 @@ int main(int argc, char **argv) {
                                         @"loginView":@(viewer), @"loginVideo":@(video)} mutableCopy];
         if (desktopOnly)
             hello[@"syncWindows"] = @NO;
+        hello[@"viewer"] = stopping ? @"invalid\nname" : @"Sample Viewer";
         handle(hello);
         NSDictionary *reply = expect(@"hello");
         assert([reply[@"holding"] boolValue] == lockedSignal);
@@ -85,6 +90,15 @@ int main(int argc, char **argv) {
         assert([reply[@"loginVideo"] boolValue] == allowed);
         assert([reply[@"loginView"] boolValue] == (lockedSignal && allowed));
         assert([reply[@"unlockAccount"] isEqual:(allowed ? NSUserName() : @"")]);
+        assert(!lockAttempts && [reply[@"visibility"] isEqual:@YES]);
+        assert(stopping ? !MWViewerLabel : [MWViewerLabel isEqual:@"Sample Viewer"]);
+        if (explicitLock) {
+            assert([reply[@"lockOnExit"] isEqual:@YES]);
+            handle(@{@"op":@"lockAndDisconnect"});
+            handle(@{@"op":@"lockAndDisconnect"});
+            assert(phase == MWRefused && lockAttempts == 1 && lockedSignal && stops == 1);
+            return 0;
+        }
         if (stopping) {
             dispatch_suspend(writer);
             notifyClient(@{@"event":@"list"});

@@ -22,18 +22,24 @@ xcrun clang "${flags[@]}" "${libs[@]}" -framework ApplicationServices \
 if [[ "${MW_TEST_APPKIT:-0}" == 1 ]]; then build/SettingsTests; fi
 xcrun clang "${flags[@]}" "${libs[@]}" -framework Carbon -framework ApplicationServices \
   Tests/LockedChannelTests.m Sources/Host/TransferServer.m -o build/LockedChannelTests
-for scenario in default private legacy still locked live desktop stop; do build/LockedChannelTests "$scenario"; done
+for scenario in default private legacy still locked live desktop stop exitLock; do build/LockedChannelTests "$scenario"; done
 echo "OK: lock screen opt-in, desktop-only transport, permission loss and queue retirement."
 xcrun clang "${flags[@]}" "${libs[@]}" -framework Carbon -framework ApplicationServices \
   -framework ScreenCaptureKit Tests/LoginDisplayTests.m -o build/LoginDisplayTests
 build/LoginDisplayTests
+registry=(Sources/Client/Devices.m Sources/Client/Endpoint.m Sources/Client/AutoUnlock.m)
+xcrun clang "${flags[@]}" "${libs[@]}" -framework Security Tests/DeviceTests.m "${registry[@]}" -o build/DeviceTests
+build/DeviceTests
+xcrun clang "${flags[@]}" "${libs[@]}" -framework SystemConfiguration -framework Security -framework ApplicationServices \
+  Tests/DiscoveryTests.m Sources/Client/Discovery.m Sources/Client/DeviceEditor.m "${registry[@]}" -o build/DiscoveryTests
+build/DiscoveryTests
 client=()
 for file in Sources/Client/*.m; do
   [[ "$file" == Sources/Client/main.m ]] || client+=("$file")
 done
 xcrun clang "${flags[@]}" "${libs[@]}" -framework Carbon -framework ApplicationServices -framework AVFoundation \
   -framework CoreMedia -framework CoreVideo -framework ImageIO -framework VideoToolbox -framework Security \
-  Tests/ClientPresentationTests.m "${client[@]}" -o build/ClientPresentationTests
+  -framework SystemConfiguration Tests/ClientPresentationTests.m "${client[@]}" -o build/ClientPresentationTests
 build/ClientPresentationTests
 if [[ "${MW_TEST_APPKIT:-0}" == 1 ]]; then
   build/ClientPresentationTests -TestDesktopAppKit YES -DesktopStartsWindowed NO -OpenDesktopManually NO

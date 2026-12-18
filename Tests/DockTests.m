@@ -53,6 +53,64 @@ static NSDictionary *row(int window, int pid, NSString *bundle) {
              @"title" : @"private file.txt", @"ax" : @YES};
 }
 
+static void sharedSlots(NSURL *folder) {
+    // The two fixture executables are identical. Identify which bundled slot was copied.
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *mark = NSUUID.UUID.UUIDString;
+    NSURL *marker = [[folder URLByAppendingPathComponent:@"MWDock1.app"] URLByAppendingPathComponent:mark];
+    assert([NSData.data writeToURL:marker options:NSDataWritingWithoutOverwriting error:nil]);
+    __block NSArray *leftEvent, *rightEvent;
+    MWDock *left = [[MWDock alloc] initWithHelpers:folder pick:^(pid_t pid, NSNumber *window, NSNumber *owner) {
+        leftEvent = @[@(pid), window, owner];
+    }];
+    MWDock *right = [[MWDock alloc] initWithHelpers:folder pick:^(pid_t pid, NSNumber *window, NSNumber *owner) {
+        rightEvent = @[@(pid), window, owner];
+    }];
+    left.peerName = @"Mac A";
+    right.peerName = @"Mac B";
+    NSString *key = @"b:com.test.app";
+    // Bundle, window and owner identifiers can all collide across Macs.
+    NSDictionary *app = row(10, 3, @"com.test.app");
+    [left update:@[app] front:@10];
+    [right update:@[app] front:@10];
+    NSTask *a = helper(left, key), *b = helper(right, key);
+    assert(a && b && a.processIdentifier != b.processIdentifier);
+    NSURL *one = bundleForExecutable(a.executableURL), *two = bundleForExecutable(b.executableURL);
+    assert([one.lastPathComponent isEqual:@"测试应用 · Mac A.app"]);
+    assert([two.lastPathComponent isEqual:@"测试应用 · Mac B.app"]);
+    assert([files fileExistsAtPath:[one URLByAppendingPathComponent:mark].path]);
+    assert(![files fileExistsAtPath:[two URLByAppendingPathComponent:mark].path]);
+    waitFor(^BOOL{ return leftEvent && rightEvent; });
+    assert(([leftEvent isEqual:@[@(a.processIdentifier), @10, @3]]));
+    assert(([rightEvent isEqual:@[@(b.processIdentifier), @10, @3]]));
+
+    // The first manager may disappear before its helper exits. Keep only the entry
+    // to observe the slot's release on the main queue, not just the process exit.
+    id retired = [left valueForKey:@"entries"][key];
+    [left reset];
+    left = nil;
+    waitFor(^BOOL{ return ![retired valueForKey:@"task"]; });
+    assert(!a.running && !a.terminationStatus && ![files fileExistsAtPath:one.path]);
+    assert(b.running && helper(right, key) == b);
+    NSDictionary *next = row(11, 4, @"com.test.app");
+    [right update:@[app, next, row(12, 5, @"")] front:@11];
+    NSTask *replacement = helper(right, @"p:5");
+    assert(replacement && helper(right, key) == b);
+    NSURL *copy = bundleForExecutable(replacement.executableURL);
+    assert([files fileExistsAtPath:[copy URLByAppendingPathComponent:mark].path]);
+    assert([files removeItemAtURL:marker error:nil]);
+    waitFor(^BOOL{ return [rightEvent.firstObject isEqual:@(replacement.processIdentifier)]; });
+    sendEvent(b, @"A");
+    waitFor(^BOOL{ return [rightEvent[1] isEqual:@11]; });
+    assert(([rightEvent isEqual:@[@(b.processIdentifier), @11, @4]]));
+    assert(([leftEvent isEqual:@[@(a.processIdentifier), @10, @3]]));
+    sendEvent(b, @"Q");
+    sendEvent(replacement, @"Q");
+    waitFor(^BOOL{ return !helper(right, key) && !helper(right, @"p:5"); });
+    assert(!b.terminationStatus && !replacement.terminationStatus);
+    assert(![files fileExistsAtPath:two.path] && ![files fileExistsAtPath:copy.path]);
+}
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
@@ -73,6 +131,7 @@ int main(int argc, const char **argv) {
             [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:3]];
             return 6;
         }
+        sharedSlots(folder);
         NSMutableDictionary *events = [NSMutableDictionary dictionary];
         MWDock *dock = [[MWDock alloc] initWithHelpers:folder pick:^(pid_t pid, NSNumber *window, NSNumber *owner) {
             events[@(pid)] = @[window, owner];
@@ -154,7 +213,7 @@ int main(int argc, const char **argv) {
         assert(child > 1);
         // Signal zero only tests whether our own fixture still exists.
         waitFor(^BOOL{ return kill(child, 0) < 0 && errno == ESRCH; });
-        puts("OK: named Dock copies, icon pipe, grouping, focus, restore, Quit and abrupt parent exit.");
+        puts("OK: shared Dock slots across Macs, named copies, icon pipe, focus, restore, Quit and abrupt exit.");
     }
     return 0;
 }

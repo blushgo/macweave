@@ -4,54 +4,6 @@
 
 // A new viewer session starts with both toggles off. Only a user action can
 // create a ticket. All network and sheet callbacks must match that ticket.
-@interface MWTransferUI : NSObject
-@property(weak) Link *link;
-@property NSUInteger available, enabled;
-@property(copy) NSString *token;
-- (void)menu:(NSMenu *)menu;
-- (void)stop;
-- (BOOL)sendFile:(NSURL *)url inWindow:(NSWindow *)window;
-- (void)receive:(NSDictionary *)event;
-@end
-
-static MWTransferUI *current;
-void MWTransferStart(Link *link, id capabilities) {
-    MWTransferStop();
-    current = [MWTransferUI new];
-    current.link = link;
-    if (MWUnsigned(capabilities, MWTransferText | MWTransferFiles))
-        current.available = [capabilities unsignedIntegerValue];
-}
-void MWTransferStop(void) {
-    [current stop];
-    current = nil;
-}
-BOOL MWTransferBusy(void) { return current.token != nil; }
-NSUInteger MWTransferAvailable(void) {
-    return current.token ? 0 : current.available;
-}
-NSUInteger MWTransferEnabled(void) {
-    return current.enabled;
-}
-void MWToggleTransfer(NSUInteger kind) {
-    if ((kind == MWTransferText || kind == MWTransferFiles) && (MWTransferAvailable() & kind) && !isLocked()) {
-        current.enabled ^= kind;
-        updateMenus();
-    }
-}
-void MWTransferMenu(NSMenu *menu) {
-    [current menu:menu];
-}
-void MWTransferReceive(NSDictionary *event) {
-    [current receive:event];
-}
-BOOL MWTransferAcceptsDrop(void) {
-    return (current.enabled & MWTransferFiles) && !current.token && !isLocked();
-}
-BOOL MWTransferDrop(NSWindow *window, NSURL *url) {
-    return MWTransferAcceptsDrop() && [current sendFile:url inWindow:window];
-}
-
 @implementation MWTransferUI {
     __weak NSWindow *_parent;
     __weak NSWindow *_sheet;
@@ -67,7 +19,7 @@ BOOL MWTransferDrop(NSWindow *window, NSURL *url) {
     return self;
 }
 - (void)post:(NSString *)action fields:(NSDictionary *)fields expecting:(NSString *)reply {
-    if (!_token || current != self || isLocked())
+    if (!_token || !_selected || isLocked())
         return;
     _expected = reply;
     NSMutableDictionary *d = [@{@"op" : @"transfer", @"token" : _token, @"action" : action} mutableCopy];
@@ -97,7 +49,23 @@ BOOL MWTransferDrop(NSWindow *window, NSURL *url) {
         [alert beginSheetModalForWindow:_parent completionHandler:nil];
     }
 }
+- (BOOL)acceptsDrop {
+    return _selected && (_enabled & MWTransferFiles) && !_token && !isLocked();
+}
+- (void)toggleKind:(NSUInteger)kind {
+    if (_selected && (kind == MWTransferText || kind == MWTransferFiles) && !_token && (_available & kind) && !isLocked()) {
+        _enabled ^= kind;
+        updateMenus();
+    }
+}
+- (void)setSelected:(BOOL)value {
+    if (_selected && !value && _token)
+        [self cancel:nil];
+    _selected = value;
+}
 - (void)stop {
+    _selected = NO;
+    _link = nil;
     _enabled = 0;
     [self finish:nil];
 }
@@ -106,10 +74,12 @@ BOOL MWTransferDrop(NSWindow *window, NSURL *url) {
     [self finish:nil];
 }
 - (BOOL)valid:(NSString *)ticket {
-    return current == self && _link && [_token isEqual:ticket] && _parent.visible && !isLocked();
+    return _selected && _link && [_token isEqual:ticket] && _parent.visible && !isLocked();
 }
 - (BOOL)begin:(NSUInteger)kind window:(NSWindow *)window {
-    if (current != self || !(_enabled & kind) || _token || !window.visible || window.attachedSheet || isLocked())
+    if ([window isKindOfClass:Twin.class] && [(Twin *)window session].transfers != self)
+        return NO;
+    if (!_selected || !(_enabled & kind) || _token || !window.visible || window.attachedSheet || isLocked())
         return NO;
     _parent = window;
     _token = NSUUID.UUID.UUIDString;
@@ -125,7 +95,7 @@ BOOL MWTransferDrop(NSWindow *window, NSURL *url) {
 - (void)confirm:(NSString *)title detail:(NSString *)detail action:(NSString *)action then:(dispatch_block_t)go {
     NSString *ticket = _token;
     NSAlert *alert = [NSAlert new];
-    alert.messageText = title;
+    alert.messageText = [NSString stringWithFormat:@"%@ · %@", _peer, title];
     alert.informativeText = detail;
     [alert addButtonWithTitle:@"取消"];
     [alert addButtonWithTitle:action];
@@ -141,8 +111,8 @@ BOOL MWTransferDrop(NSWindow *window, NSURL *url) {
     }];
 }
 - (void)toggle:(NSMenuItem *)item {
-    if (current == self)
-        MWToggleTransfer(item.tag);
+    if (_selected)
+        [self toggleKind:item.tag];
 }
 - (void)text:(NSMenuItem *)item {
     if (![self begin:MWTransferText window:NSApp.keyWindow])
@@ -205,6 +175,7 @@ BOOL MWTransferDrop(NSWindow *window, NSURL *url) {
     panel.canChooseFiles = !destination;
     panel.allowsMultipleSelection = NO;
     panel.resolvesAliases = NO;
+    panel.title = _peer;
     panel.prompt = destination ? @"接收文件" : @"选择文件";
     panel.message = destination ? [NSString stringWithFormat:@"接收 %@（%lu 字节）到所选目录，不覆盖同名文件。",
                                                              _name, (unsigned long)_size]
@@ -271,6 +242,7 @@ BOOL MWTransferDrop(NSWindow *window, NSURL *url) {
     }
 }
 - (void)menu:(NSMenu *)menu {
+    [menu addItemWithTitle:_peer action:NULL keyEquivalent:@""].enabled = NO;
     for (NSUInteger kind = MWTransferText; kind <= MWTransferFiles; kind <<= 1) {
         BOOL text = kind == MWTransferText;
         if (!text)
