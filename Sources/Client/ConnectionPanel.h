@@ -5,6 +5,7 @@
 @interface MWConnectionPanel : NSWindow
 - (instancetype)initWithTarget:(id)target;
 - (void)offerLogin;
+- (void)offerDesktopOnly:(BOOL)available;
 - (void)renderTitle:(NSString *)title
             summary:(NSString *)summary
              detail:(NSString *)detail

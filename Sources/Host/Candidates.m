@@ -1,4 +1,5 @@
 #import "Candidates.h"
+#import "Catalog.h"
 #import "Access.h"
 #import "Capture.h"
 #import "Composition.h"
@@ -143,7 +144,7 @@ static void schedule(MWComposition *c, double delay) {
     });
 }
 void candidatesAfterKey(pid_t pid, unsigned parent) {
-    if (![language() isEqual:@"P"]) {
+    if (!syncingWindows() || ![language() isEqual:@"P"]) {
         stopCandidates();
         return;
     }

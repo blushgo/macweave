@@ -1,6 +1,7 @@
 #pragma once
 #import <Foundation/Foundation.h>
 
-void startCatalog(void);
+BOOL syncingWindows(void);
+void startCatalog(BOOL syncWindows);
 void endCatalog(void);
 void request(NSDictionary *command);

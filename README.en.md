@@ -74,6 +74,10 @@ The foreground window gets one hardware HEVC stream targeting 60 fps, up to a 5K
 
 Independent mirrors use local system shadows and the same rounded corners for previews and live video. Full-screen mirrors use square edges without shadows. Custom window shapes and decorations may differ slightly from the original.
 
+To view just the desktop, uncheck **同步远程窗口** in the MacWeave menu. The client remembers the setting, which defaults to on. Turning sync off removes the mirrors and their local Dock entries and leaves the remote apps running. Re-enable sync to restore them without reconnecting. Desktop sharing requires the host's permission and an empty exclusion list. If no desktop is available, choose **开启窗口同步** in connection status.
+
+Update both peers to stop sending per-window video, previews and menus while sync is off. Older hosts may still send them. The full desktop still includes content visible on the host's main display.
+
 The Dock and ⌘Tab can show one entry per eligible remote app, up to 24. Turn this off in the MacWeave menu. Quitting an entry hides it for the session and leaves the remote app running.
 
 Look for the blue and purple MacWeave badge with two overlapping windows in the lower-right corner of each remote app icon. Hover for the app name and remote user. With both ends updated, icons come from the host even if the app is absent locally. A colored initial stands in when the icon is unavailable. Entries are temporary and close on disconnect. Avoid pinning them to the Dock.
