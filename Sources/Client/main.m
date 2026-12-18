@@ -2,6 +2,7 @@
 #import "Candidates.h"
 #import "Language.h"
 #import "ConnectionPanel.h"
+#import "DesktopView.h"
 
 static NSMutableDictionary<NSNumber *, Twin *> *twins;
 static NSNumber *front, *lastFront;
@@ -28,7 +29,7 @@ void afterTransition(Twin *changed) {
     later(.62, ^{
         Twin *target = twins[front];
         if (!connected || !NSApp.active || !target.ready || target.changing || target.miniaturized ||
-            status.keyWindow || !changed.row || lastRequest != mark || menuDepth)
+            status.keyWindow || desktopLive() || !changed.row || lastRequest != mark || menuDepth)
             return;
         if (!target.keyWindow && ![target.row[@"hidden"] boolValue]) {
             target.indirect = YES;
@@ -45,11 +46,18 @@ void releaseKeys(void) {
     armed = nil;
 }
 BOOL authorized(Twin *w) {
-    return w && NSApp.active && w.keyWindow && w.ready && !w.changing && !w.miniaturized && connected &&
-           [w.row[@"ax"] boolValue] && [w.row[@"id"] isEqual:front] && now() - w.seen < 1.7 && now() - live < 1.7 &&
-           !isLocked();
+    if (!w || !NSApp.active || !w.keyWindow || !w.ready || w.changing || w.miniaturized ||
+        !connected || now() - live >= 1.7 || isLocked())
+        return NO;
+    if (w.desktop)
+        return w == desktopWindow() && desktopReadyForInput(video);
+    return !desktopLive() && [w.row[@"ax"] boolValue] && [w.row[@"id"] isEqual:front] && now() - w.seen < 1.7;
 }
 static void transmit(Twin *w, NSString *op, NSDictionary *data) {
+    if (w.desktop) {
+        desktopEvent(op, data, twins[front].row);
+        return;
+    }
     NSMutableDictionary *m = [@{@"op" : op, @"id" : w.row[@"id"], @"pid" : w.row[@"pid"]} mutableCopy];
     if (data)
         [m addEntriesFromDictionary:data];
@@ -75,6 +83,10 @@ BOOL command(Twin *w, NSString *op, NSDictionary *data) {
     return YES;
 }
 void focusWindow(Twin *w, BOOL restore) {
+    if (w.desktop) {
+        updateDesktopMode();
+        return;
+    }
     if (!w.row || !connected || applying || !NSApp.active || w.changing || now() - live > 2 ||
         (![w.row[@"ax"] boolValue] && ![w.row[@"otherSpace"] boolValue]))
         return;
@@ -87,6 +99,9 @@ void focusWindow(Twin *w, BOOL restore) {
         return;
     if (armed != w)
         releaseKeys();
+    if (restore)
+        beginDesktopRestore(w);
+    updateDesktopMode();
     armed = w;
     lastRequest = now();
     if (restore || ![w.row[@"id"] isEqual:front])
@@ -106,6 +121,7 @@ static void resetWindows(void) {
     laneEpoch = 0;
     applying = YES;
     releaseKeys();
+    resetDesktop();
     for (Twin *w in twins.allValues)
         [w discard];
     [twins removeAllObjects];
@@ -220,9 +236,17 @@ static void menus(void) {
     if (w && [front isEqual:w.row[@"id"]] && remoteMenus.count)
         populate(bar, remoteMenus, w, @[], @[]);
     NSMenu *list = sub(bar, @"远程窗口");
-    NSMenuItem *full = add(list, [w.row[@"full"] boolValue] ? @"退出全屏" : @"进入全屏", @selector(full:), @"f");
+    if (desktopTitle()) {
+        NSMenuItem *item = add(list, desktopTitle(), @selector(desktop:), @"d");
+        item.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+        item.state = w.desktop ? NSControlStateValueOn : NSControlStateValueOff;
+        if (w.desktop)
+            add(list, @"关闭桌面窗口", @selector(closeDesktop:), @"w");
+    }
+    BOOL fullScreen = w.desktop ? !!(w.styleMask & NSWindowStyleMaskFullScreen) : [w.row[@"full"] boolValue];
+    NSMenuItem *full = add(list, fullScreen ? @"退出全屏" : @"进入全屏", @selector(full:), @"f");
     full.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand;
-    full.enabled = w && [front isEqual:w.row[@"id"]];
+    full.enabled = w && (w.desktop || [front isEqual:w.row[@"id"]]);
     [list addItem:NSMenuItem.separatorItem];
     NSArray *ordered = [twins.allValues sortedArrayUsingComparator:^NSComparisonResult(Twin *a, Twin *b) {
         return [a.title localizedStandardCompare:b.title];
@@ -308,6 +332,7 @@ static void fail(NSString *message, BOOL retry) {
 }
 static void listing(NSDictionary *msg) {
     live = now();
+    desktopList(msg[@"desktop"], linkSession, endpoint.user);
     latestSeq = [msg[@"seq"] intValue];
     applying = YES;
     NSNumber *selected = msg[@"front"];
@@ -316,14 +341,16 @@ static void listing(NSDictionary *msg) {
         front = selected;
         remoteMenus = nil;
         updateMenus();
-        if (armed && ![armed.row[@"id"] isEqual:selected] && now() - lastRequest > .65)
+        if (armed.desktop)
+            applied = nil;
+        else if (armed && ![armed.row[@"id"] isEqual:selected] && now() - lastRequest > .65)
             releaseKeys();
     }
     video = msg[@"video"];
     extra = [msg[@"extra"] intValue];
     for (NSDictionary *r in msg[@"rows"]) {
         NSNumber *k = r[@"id"];
-        if (!k || !goodRect(unpack(r[@"rect"])))
+        if (!k || [k isEqual:@(MWDesktopID)] || !goodRect(unpack(r[@"rect"])))
             continue;
         Twin *w = twins[k];
         if (w && ![r[@"pid"] isEqual:w.row[@"pid"]]) {
@@ -356,6 +383,27 @@ static void position(void) {
     if (!connected || !NSApp.active || applying || menuDepth)
         return;
     Twin *w = twins[front];
+    BOOL ready = YES;
+    for (Twin *t in twins.allValues)
+        if (!t.ready && ![t.row[@"hidden"] boolValue] && ![t.row[@"mini"] boolValue]) {
+            ready = NO;
+            break;
+        }
+    if (desktopPending()) {
+        if (!desktopWindow().ready)
+            return;
+        if (!started && !ready && now() - desktopWindow().seen < MIN(2., .32 + .16 * twins.count))
+            return;
+        started = YES;
+        lastFront = front;
+        coldUntil = now() + 1.1;
+        [status orderOut:nil];
+        showDesktop();
+        return;
+    }
+    if (desktopLive() || desktopSpaceActive())
+        lastFront = front;
+    finishDesktopRestore(w);
     if (!w && !started)
         for (Twin *t in twins.allValues)
             if (t.ready && !t.miniaturized && ![t.row[@"hidden"] boolValue]) {
@@ -377,13 +425,7 @@ static void position(void) {
         lastFront = front;
         raiseLocally(w);
     }
-    BOOL ready = YES;
-    for (Twin *t in twins.allValues)
-        if (!t.ready && ![t.row[@"hidden"] boolValue] && ![t.row[@"mini"] boolValue]) {
-            ready = NO;
-            break;
-        }
-    if (ready || now() > coldUntil) {
+    if (!desktopLive() && !desktopSpaceActive() && (ready || now() > coldUntil)) {
         for (Twin *t in twins.allValues)
             if (t != w)
                 [t alignFullscreen];
@@ -397,6 +439,12 @@ static void position(void) {
 @interface Controller : NSObject <NSApplicationDelegate, LinkEvents>
 @end
 @implementation Controller
+- (void)desktop:(id)sender {
+    showDesktop();
+}
+- (void)closeDesktop:(id)sender {
+    [desktopWindow() performClose:nil];
+}
 - (void)status:(id)sender {
     showStatus();
 }
@@ -427,7 +475,10 @@ static void position(void) {
         return;
     }
     [status orderOut:nil];
-    raiseLocally(twins[front] ?: twins.allValues.firstObject);
+    if (desktopWindow())
+        showDesktop();
+    else
+        raiseLocally(twins[front] ?: twins.allValues.firstObject);
 }
 - (void)stop:(id)sender {
     if (!connected && !waiting && nextTry <= 0) {
@@ -516,11 +567,14 @@ static void position(void) {
                                ? [NSString stringWithFormat:@"HEVC   %@ × %@   ·   %.1f 帧/秒送显", video[@"width"],
                                                             video[@"height"], delivered / (now() - sampleTime)]
                                : @"正在更新预览";
-                if (video[@"id"] && delivery.length)
-                    [twins[video[@"id"]].contentView setAccessibilityHelp:delivery];
+                if (video[@"id"] && delivery.length) {
+                    Twin *target = [video[@"id"] isEqual:@(MWDesktopID)] ? desktopWindow() : twins[video[@"id"]];
+                    [target.contentView setAccessibilityHelp:delivery];
+                }
                 delivered = 0;
                 sampleTime = now();
             }
+            updateDesktopMode();
             position();
         }
         if (dirty)
@@ -536,6 +590,8 @@ static void position(void) {
             start();
         }
         showStatus();
+    } else if (desktopTitle()) {
+        showDesktop();
     } else if (!keyTwin()) {
         Twin *w = twins[front];
         if (w.ready)
@@ -626,6 +682,11 @@ static void position(void) {
         note = @"上次操作未通过，请重新选中目标窗口。";
 }
 - (void)preview:(NSData *)data header:(MWHeader)h {
+    if (h.wid == MWDesktopID) {
+        if (connected && !isLocked())
+            desktopPreview(data, h.epoch);
+        return;
+    }
     Twin *w = twins[@(h.wid)];
     if (!connected || !w || h.epoch < w.birth || isLocked())
         return;
@@ -634,7 +695,9 @@ static void position(void) {
     [w still:data];
 }
 - (void)present:(CMSampleBufferRef)s header:(MWHeader)h {
-    Twin *w = twins[@(h.wid)];
+    Twin *w = h.wid == MWDesktopID ? desktopWindow() : twins[@(h.wid)];
+    if (h.wid == MWDesktopID && (!desktopLive() || isLocked()))
+        return;
     if (!w || w.epoch > h.epoch || !connected)
         return;
     if (h.epoch < laneEpoch)

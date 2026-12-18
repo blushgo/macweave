@@ -1,3 +1,4 @@
+#import "Desktop.h"
 #import "Access.h"
 #import "Language.h"
 #import "Candidates.h"
@@ -16,9 +17,9 @@ static void mouse(pid_t owner, CGPoint g, int b, CGEventType type, NSDictionary 
     CGEventSetIntegerValueField(e, kCGMouseEventClickState, MAX(1, MIN(3, [d[@"clicks"] intValue])));
     // NSButton tracking requires WindowServer mouse routing. Input reaching
     // this path has passed a process, focused window and AX hit test.
-    if (owner == active() && !isLocked())
+    if ((!owner || pointerWindow == MWDesktopID || owner == active()) && !isLocked())
         CGEventPost(kCGHIDEventTap, e);
-    else if (type == kCGEventLeftMouseUp || type == kCGEventRightMouseUp)
+    else if (owner && (type == kCGEventLeftMouseUp || type == kCGEventRightMouseUp))
         CGEventPostToPid(owner, e);
     CFRelease(e);
 }
@@ -32,6 +33,11 @@ static void key(pid_t p, int code, BOOL down, uint64_t flags, BOOL repeatKey) {
     CGEventPostToPid(p, e);
     CFRelease(e);
 }
+void releaseHeldKeys(void) {
+    for (NSNumber *n in held)
+        key(held[n].intValue, n.intValue, NO, 0, NO);
+    [held removeAllObjects];
+}
 void releaseInput(void) {
     stopCandidates();
     if (pressed >= 0 && pointerOwner > 0)
@@ -39,9 +45,7 @@ void releaseInput(void) {
     pressed = -1;
     pointerOwner = 0;
     pointerWindow = 0;
-    for (NSNumber *n in held)
-        key(held[n].intValue, n.intValue, NO, 0, NO);
-    [held removeAllObjects];
+    releaseHeldKeys();
     if (priorLanguage && [language() isEqual:appliedLanguage] && !isLocked())
         selectLang(priorLanguage);
     priorLanguage = nil;
@@ -210,4 +214,74 @@ NSString *operate(NSDictionary *d, id w) {
         return @"ok";
     }
     return input(d, w, p, i);
+}
+static pid_t desktopHit(CGPoint point) {
+    AXUIElementRef sys = AXUIElementCreateSystemWide(), hit = NULL;
+    AXError err = AXUIElementCopyElementAtPosition(sys, point.x, point.y, &hit);
+    CFRelease(sys);
+    if (err || !hit)
+        return NO;
+    pid_t pid = -1;
+    AXUIElementGetPid(hit, &pid);
+    CFRelease(hit);
+    NSRunningApplication *a = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+    if (!a || a.terminated || pid <= 1)
+        return 0;
+    BOOL system = [@[ @"com.apple.dock", @"com.apple.controlcenter", @"com.apple.systemuiserver" ]
+                     containsObject:a.bundleIdentifier];
+    return eligible(a) || system ? pid : 0;
+}
+
+// Desktop mouse events use WindowServer routing. The catalog has already
+// verified the live desktop token, main display and session permissions.
+void desktopPointer(NSDictionary *event, CGRect bounds) {
+    CGPoint g;
+    if (!MWScreenPoint(event, bounds, &g) || isLocked())
+        return;
+    NSString *op = event[@"op"];
+    BOOL down = [op isEqual:@"down"], up = [op isEqual:@"up"], drag = [op isEqual:@"drag"];
+    int b = [event[@"button"] intValue] ? 1 : 0;
+    if (up || drag) {
+        if (pressed != b || pointerWindow != MWDesktopID)
+            return;
+    } else {
+        if (pressed >= 0)
+            return;
+        if ([op isEqual:@"move"]) {
+            mouse(0, g, 0, kCGEventMouseMoved, event);
+            return;
+        }
+        pid_t hit = desktopHit(g);
+        if (!hit)
+            return;
+        if ([op isEqual:@"scroll"]) {
+            CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, [event[@"dy"] intValue],
+                                                         [event[@"dx"] intValue]);
+            if (e) {
+                CGEventSetLocation(e, g);
+                CGEventSetFlags(e, [event[@"flags"] unsignedLongLongValue]);
+                if (!isLocked())
+                    CGEventPost(kCGHIDEventTap, e);
+                CFRelease(e);
+            }
+            return;
+        }
+        if (!down)
+            return;
+        mouse(0, g, 0, kCGEventMouseMoved, event);
+        pointerOwner = hit;
+        pointerWindow = MWDesktopID;
+        pressed = b;
+    }
+    lastPoint = g;
+    if (up)
+        pressed = -1;
+    CGEventType type = down ? (b ? kCGEventRightMouseDown : kCGEventLeftMouseDown)
+                       : up ? (b ? kCGEventRightMouseUp : kCGEventLeftMouseUp)
+                            : (b ? kCGEventRightMouseDragged : kCGEventLeftMouseDragged);
+    mouse(0, g, b, type, event);
+    if (up) {
+        pointerWindow = 0;
+        pointerOwner = 0;
+    }
 }

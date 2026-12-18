@@ -2,6 +2,7 @@
 #import "Link.h"
 @interface Twin : NSWindow <NSWindowDelegate>
 @property(copy) NSDictionary *row;
+@property(readonly) BOOL desktop;
 @property BOOL changing, indirect, dragging, ready;
 @property double seen, holdFrame, transition;
 @property unsigned birth, epoch;
@@ -23,3 +24,5 @@ void releaseKeys(void);
 void updateMenus(void);
 void afterTransition(Twin *changed);
 void showStatus(void);
+void desktopClosed(Twin *window);
+void updateDesktopMode(void);

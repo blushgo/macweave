@@ -1,4 +1,5 @@
 #import "VideoSize.h"
+#import "Desktop.h"
 #import "Capture.h"
 #import <VideoToolbox/VideoToolbox.h>
 #import <ImageIO/ImageIO.h>
@@ -23,7 +24,7 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
         if (!owner)
             return;
         atomic_fetch_sub(&owner->inflight, 1);
-        if (owner->stale)
+        if (owner->stale || (owner.wid == MWDesktopID && isLocked()))
             return;
         if (status || !sample || (flags & kVTEncodeInfo_FrameDropped)) {
             owner->needsKey = YES;
@@ -64,7 +65,7 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
     }
 }
 @implementation Stream
-- (BOOL)open:(SCWindow *)w queue:(dispatch_queue_t)queue {
+- (BOOL)open:(SCContentFilter *)filter queue:(dispatch_queue_t)queue {
     NSDictionary *spec =
         @{(__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder : @YES};
     OSStatus r = VTCompressionSessionCreate(NULL, _width, _height, kCMVideoCodecType_HEVC,
@@ -98,7 +99,6 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
     c.captureResolution = SCCaptureResolutionBest;
     c.ignoreShadowsSingleWindow = YES;
     c.includeChildWindows = NO;
-    SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:w];
     _sc = [[SCStream alloc] initWithFilter:filter configuration:c delegate:self];
     NSError *e = nil;
     if (![_sc addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:queue error:&e])
@@ -114,7 +114,7 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
 }
 - (void)stream:(SCStream *)s didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
     @autoreleasepool {
-        if (type != SCStreamOutputTypeScreen || stale || !encoder || s != _sc)
+        if (type != SCStreamOutputTypeScreen || stale || !encoder || s != _sc || (_wid == MWDesktopID && isLocked()))
             return;
         NSArray *meta = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, NO);
         if (!meta.count || [meta.firstObject[SCStreamFrameInfoStatus] integerValue] != SCFrameStatusComplete)
@@ -186,11 +186,16 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
         [self stop];
         return;
     }
-    CGSize size = MWCaptureSize(w.frame.size, scale);
+    [self followID:w.windowID size:MWCaptureSize(w.frame.size, scale) window:w filter:nil];
+}
+- (void)followDesktop:(SCContentFilter *)filter size:(CGSize)size {
+    [self followID:MWDesktopID size:size window:nil filter:filter];
+}
+- (void)followID:(uint32_t)num size:(CGSize)size window:(SCWindow *)w filter:(SCContentFilter *)filter {
     int width = (int)size.width, height = (int)size.height;
     if (!MWValidVideoSize(width, height))
         return;
-    if (_current && _current.wid == w.windowID && _current.width == width && _current.height == height &&
+    if (_current && _current.wid == num && _current.width == width && _current.height == height &&
         !_current->stale && (_current->encoded || now() - _current.started < 3.5))
         return;
     if (now() < _retry)
@@ -199,12 +204,14 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
     Stream *v = [Stream new];
     v.width = width;
     v.height = height;
-    v.wid = w.windowID;
+    v.wid = num;
     v.epoch = ++_epoch;
-    if (![v open:w queue:_queue]) {
+    if (!filter)
+        filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:w];
+    if (![v open:filter queue:_queue]) {
         [v shutdown:_queue];
         _retry = now() + 2;
-        notifyClient(@{@"event" : @"fallback", @"id" : @(w.windowID)});
+        notifyClient(@{@"event" : @"fallback", @"id" : @(num)});
         return;
     }
     _current = v;
@@ -225,18 +232,15 @@ static void compressed(void *ref, void *cookie, OSStatus status, VTEncodeInfoFla
 }
 @end
 static atomic_int screenshots;
-void sendPreview(SCWindow *w, uint32_t epoch) {
-    if (screenshots >= 2 || congested())
+static void preview(SCContentFilter *f, uint32_t num, CGSize size, uint32_t epoch) {
+    if (screenshots >= 2 || congested() || isLocked())
         return;
-    double scale = MIN(2.0, MIN(2560.0 / w.frame.size.width, 1600.0 / w.frame.size.height));
     SCStreamConfiguration *cfg = [SCStreamConfiguration new];
-    cfg.width = MAX(32, (int)round(w.frame.size.width * scale));
-    cfg.height = MAX(32, (int)round(w.frame.size.height * scale));
+    cfg.width = size.width;
+    cfg.height = size.height;
     cfg.showsCursor = NO;
     cfg.ignoreShadowsSingleWindow = YES;
     cfg.includeChildWindows = NO;
-    SCContentFilter *f = [[SCContentFilter alloc] initWithDesktopIndependentWindow:w];
-    uint32_t num = w.windowID;
     atomic_fetch_add(&screenshots, 1);
     [SCScreenshotManager
         captureImageWithFilter:f
@@ -260,4 +264,12 @@ void sendPreview(SCWindow *w, uint32_t epoch) {
                      atomic_fetch_sub(&screenshots, 1);
                  }
              }];
+}
+void sendPreview(SCWindow *w, uint32_t epoch) {
+    double scale = MIN(2.0, MIN(2560.0 / w.frame.size.width, 1600.0 / w.frame.size.height));
+    CGSize size = CGSizeMake(MAX(32, round(w.frame.size.width * scale)), MAX(32, round(w.frame.size.height * scale)));
+    preview([[SCContentFilter alloc] initWithDesktopIndependentWindow:w], w.windowID, size, epoch);
+}
+void sendDesktopPreview(SCContentFilter *filter, CGSize size, uint32_t token) {
+    preview(filter, MWDesktopID, size, token);
 }

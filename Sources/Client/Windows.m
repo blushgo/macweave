@@ -1,4 +1,6 @@
 #import "Windows.h"
+#import "Desktop.h"
+#import "DesktopView.h"
 static NSRect screenFrame(void) {
     return NSScreen.screens.firstObject.frame;
 }
@@ -40,10 +42,20 @@ static NSString *traffic(Twin *w, NSPoint normalized) {
 static NSPoint unit(Twin *w, NSEvent *e) {
     NSPoint p = e.locationInWindow;
     NSSize s = w.contentView.bounds.size;
+    if (w.desktop) {
+        CGPoint point;
+        NSPoint location = [w.contentView convertPoint:p fromView:nil];
+        return MWDesktopPoint(location, s, unpack(w.row[@"rect"]).size, &point) ? point : NSMakePoint(-1, -1);
+    }
     return NSMakePoint(MIN(.99999, MAX(0, p.x / MAX(1, s.width))), MIN(.99999, MAX(0, 1 - p.y / MAX(1, s.height))));
 }
 static void pointer(Twin *w, NSEvent *e, NSString *t) {
     NSPoint p = unit(w, e);
+    if (p.x < 0) {
+        if ([t isEqual:@"up"])
+            releaseKeys();
+        return;
+    }
     CGFloat y = e.type == NSEventTypeScrollWheel ? e.scrollingDeltaY : 0,
             x = e.type == NSEventTypeScrollWheel ? e.scrollingDeltaX : 0;
     if (e.type == NSEventTypeScrollWheel && !e.hasPreciseScrollingDeltas) {
@@ -74,6 +86,10 @@ static void pointer(Twin *w, NSEvent *e, NSString *t) {
     w.dragging = NO;
     if (!authorized(w)) {
         focusWindow(w, NO);
+        return;
+    }
+    if (w.desktop) {
+        pointer(w, e, @"down");
         return;
     }
     _light = traffic(w, unit(w, e));
@@ -165,6 +181,9 @@ static void pointer(Twin *w, NSEvent *e, NSString *t) {
 @end
 static __weak Twin *transitioning;
 @implementation Twin
+- (BOOL)desktop {
+    return [_row[@"id"] isEqual:@(MWDesktopID)];
+}
 - (BOOL)canBecomeKeyWindow {
     return YES;
 }
@@ -172,7 +191,7 @@ static __weak Twin *transitioning;
     return YES;
 }
 - (void)sendEvent:(NSEvent *)e {
-    if (e.type == NSEventTypeLeftMouseDown && !self.changing && ![self.row[@"full"] boolValue] &&
+    if (!self.desktop && e.type == NSEventTypeLeftMouseDown && !self.changing && ![self.row[@"full"] boolValue] &&
         self.frame.size.width - e.locationInWindow.x < 21 && e.locationInWindow.y < 21) {
         [self.contentView mouseDown:e];
         return;
@@ -188,6 +207,11 @@ static __weak Twin *transitioning;
     [super sendEvent:e];
 }
 - (void)windowDidBecomeKey:(NSNotification *)n {
+    updateDesktopMode();
+    if (self.desktop) {
+        updateMenus();
+        return;
+    }
     // AppKit also selects a key window when the status panel or a mirror closes.
     // Only full-screen space changes request focus here. Ordinary windows request it
     // from the user's click, key press or an explicit menu selection.
@@ -199,10 +223,23 @@ static __weak Twin *transitioning;
 - (void)windowDidResignKey:(NSNotification *)n {
     self.dragging = NO;
     releaseKeys();
+    updateDesktopMode();
+}
+- (void)windowWillClose:(NSNotification *)n {
+    if (self.desktop)
+        desktopClosed(self);
 }
 - (void)windowDidDeminiaturize:(NSNotification *)n {
-    if (!_indirect)
+    if (!_indirect && !self.desktop)
         focusWindow(self, YES);
+}
+- (void)windowWillEnterFullScreen:(NSNotification *)n {
+    if (self.desktop)
+        _changing = YES;
+}
+- (void)windowWillExitFullScreen:(NSNotification *)n {
+    if (self.desktop)
+        _changing = YES;
 }
 - (void)transitionDone {
     _changing = NO;
@@ -212,11 +249,13 @@ static __weak Twin *transitioning;
 }
 - (void)windowDidEnterFullScreen:(NSNotification *)n {
     [self transitionDone];
-    afterTransition(self);
+    if (!self.desktop)
+        afterTransition(self);
 }
 - (void)windowDidExitFullScreen:(NSNotification *)n {
     [self transitionDone];
-    afterTransition(self);
+    if (!self.desktop)
+        afterTransition(self);
 }
 - (void)windowDidFailToEnterFullScreen:(NSWindow *)w {
     [self transitionDone];
@@ -225,11 +264,16 @@ static __weak Twin *transitioning;
     [self transitionDone];
 }
 - (void)toggleFullScreen:(id)sender {
+    if (self.desktop) {
+        if (!_changing && !transitioning)
+            [super toggleFullScreen:sender];
+        return;
+    }
     if (!_changing)
         command(self, @"full", @{@"value" : @(![_row[@"full"] boolValue])});
 }
 - (void)alignFullscreen {
-    if (!_row || self.miniaturized || !self.visible || !_ready || !NSApp.active)
+    if (self.desktop || !_row || self.miniaturized || !self.visible || !_ready || !NSApp.active)
         return;
     if (_changing && now() - _transition > 4)
         [self transitionDone];
@@ -245,6 +289,11 @@ static __weak Twin *transitioning;
 }
 - (void)applyRow:(NSDictionary *)row {
     _row = row;
+    if (self.desktop) {
+        _seen = now();
+        self.title = row[@"title"];
+        return;
+    }
     self.contentView.layer.cornerRadius = [row[@"full"] boolValue] ? 0 : 10;
     _seen = now();
     self.title = [NSString stringWithFormat:@"融窗 · %@%@", row[@"title"],
@@ -260,6 +309,13 @@ static __weak Twin *transitioning;
         if (self.visible && !self.miniaturized && !(self.styleMask & NSWindowStyleMaskFullScreen))
             [self miniaturize:nil];
     } else {
+        // Even ordering below an off-Space sibling can make AppKit jump to
+        // that Space. Keep the preview and menu current, and only present
+        // the window once the user leaves the desktop or explicitly picks it.
+        if (desktopSpaceActive()) {
+            _indirect = NO;
+            return;
+        }
         if (self.miniaturized)
             [self deminiaturize:nil];
         if (![row[@"full"] boolValue] && !(self.styleMask & NSWindowStyleMaskFullScreen) && now() > _holdFrame) {
@@ -267,7 +323,7 @@ static __weak Twin *transitioning;
             if (!NSEqualRects(self.frame, f))
                 [self setFrame:f display:YES];
         }
-        if (_ready && !self.visible) {
+        if (_ready && !self.visible && !self.miniaturized) {
             Twin *key = keyTwin();
             if (key && key != self && key.visible && !(key.styleMask & NSWindowStyleMaskFullScreen) && NSApp.active)
                 [self orderWindow:NSWindowBelow relativeTo:key.windowNumber];
@@ -305,7 +361,7 @@ static __weak Twin *transitioning;
         _surface.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         _surface.wantsLayer = YES;
         _player = [AVSampleBufferDisplayLayer layer];
-        _player.videoGravity = AVLayerVideoGravityResize;
+        _player.videoGravity = self.desktop ? AVLayerVideoGravityResizeAspect : AVLayerVideoGravityResize;
         _player.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
         [_surface.layer addSublayer:_player];
         [root addSubview:_surface];
@@ -339,10 +395,18 @@ static __weak Twin *transitioning;
 @end
 Twin *createTwin(NSDictionary *r) {
     NSRect bounds = localFrame(r[@"rect"]);
+    BOOL desktop = [r[@"id"] isEqual:@(MWDesktopID)];
+    if (desktop) {
+        NSRect visible = NSScreen.screens.firstObject.visibleFrame;
+        CGFloat scale = MIN(visible.size.width * .78 / bounds.size.width, visible.size.height * .78 / bounds.size.height);
+        bounds.size = NSMakeSize(round(bounds.size.width * scale), round(bounds.size.height * scale));
+        bounds.origin = NSMakePoint(NSMidX(visible) - bounds.size.width / 2, NSMidY(visible) - bounds.size.height / 2);
+    }
     if ([r[@"full"] boolValue])
         bounds = NSMakeRect(120, 120, 1280, 720);
     Twin *w = [[Twin alloc] initWithContentRect:bounds
-                                      styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskMiniaturizable |
+                                      styleMask:(desktop ? NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                         : NSWindowStyleMaskBorderless) | NSWindowStyleMaskMiniaturizable |
                                                 NSWindowStyleMaskResizable
                                         backing:NSBackingStoreBuffered
                                           defer:NO];
@@ -360,10 +424,17 @@ Twin *createTwin(NSDictionary *r) {
     // even when only a different window is receiving video.
     w.hasShadow = NO;
     w.acceptsMouseMovedEvents = YES;
+    if (desktop) {
+        w.movable = YES;
+        w.opaque = YES;
+        w.backgroundColor = NSColor.blackColor;
+        w.contentAspectRatio = unpack(r[@"rect"]).size;
+        w.contentMinSize = NSMakeSize(320, 180);
+    }
     Canvas *canvas = [[Canvas alloc] initWithFrame:NSMakeRect(0, 0, bounds.size.width, bounds.size.height)];
-    canvas.imageScaling = NSImageScaleAxesIndependently;
+    canvas.imageScaling = desktop ? NSImageScaleProportionallyUpOrDown : NSImageScaleAxesIndependently;
     canvas.wantsLayer = YES;
-    canvas.layer.cornerRadius = 10;
+    canvas.layer.cornerRadius = desktop ? 0 : 10;
     canvas.layer.masksToBounds = YES;
     w.contentView = canvas;
     [w makeFirstResponder:canvas];
@@ -382,6 +453,14 @@ void installKeys(void) {
                                                    NSEventModifierFlagShift | NSEventModifierFlagOption);
                                               if (e.keyCode == 49 && (mods & NSEventModifierFlagControl))
                                                   return e;
+                                              if (e.keyCode == 2 && desktopTitle() && mods == (NSEventModifierFlagCommand |
+                                                                           NSEventModifierFlagShift))
+                                                  return e;
+                                              if (w.desktop && e.keyCode == 13 && mods == NSEventModifierFlagCommand) {
+                                                  if (down && !e.isARepeat)
+                                                      [w performClose:nil];
+                                                  return nil;
+                                              }
                                               if (e.keyCode == 3 && mods == (NSEventModifierFlagCommand |
                                                                              NSEventModifierFlagControl)) {
                                                   if (down && !e.isARepeat)

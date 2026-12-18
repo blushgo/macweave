@@ -6,6 +6,8 @@ bash -n Tools/display-login.sh
 
 flags=(-fobjc-arc -mmacosx-version-min=15.0 -Wall -Werror -Wno-unused-function
        -Wno-deprecated-declarations -ISources/Common -ISources/Client -ISources/Host)
+xcrun clang "${flags[@]}" -framework Foundation -framework CoreGraphics Tests/DesktopTests.m -o build/DesktopTests
+build/DesktopTests
 libs=(-framework AppKit -framework Foundation -framework QuartzCore -framework CoreGraphics)
 xcrun clang "${flags[@]}" "${libs[@]}" Tests/SessionTests.m -o build/SessionTests
 build/SessionTests

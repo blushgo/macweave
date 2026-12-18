@@ -107,6 +107,8 @@ NSString *performMenu(NSDictionary *d, pid_t pid, CGWindowID wid);
 NSDictionary *lights(id w);
 NSString *operate(NSDictionary *d, id w);
 void releaseInput(void);
+void releaseHeldKeys(void);
+void desktopPointer(NSDictionary *event, CGRect bounds);
 void shutdownDisplays(void);
 int extraDisplays(void);
 NSString *toggleRemote(pid_t pid, CGWindowID num, id window, BOOL full);
