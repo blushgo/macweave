@@ -6,7 +6,7 @@
     NSTask *ssh;
     NSPipe *input, *output, *diagnostic;
     dispatch_queue_t writer;
-    atomic_bool closed;
+    atomic_bool closed, inputPaused;
     atomic_int backlog;
     double idr;
 }
@@ -28,7 +28,7 @@
         [_delegate linkFailed:@"无法启动系统 SSH 客户端"];
         return;
     }
-    [self post:@{@"op" : @"hello", @"v" : @(MWProtocolVersion)}];
+    [self post:@{@"op" : @"hello", @"v" : @(MWProtocolVersion), @"waitForUnlock" : @YES}];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         [self read];
     });
@@ -93,7 +93,7 @@
     }
     if (closed)
         return;
-    NSString *reason = @"连接已中断，请检查网络并确认远程 Mac 已解锁";
+    NSString *reason = @"连接已中断，请检查网络和远程 Mac 的登录状态";
     if (!ssh.running) {
         NSData *error = [diagnostic.fileHandleForReading readDataOfLength:4096];
         NSString *s = [[NSString alloc] initWithData:error encoding:NSUTF8StringEncoding] ?: @"";
@@ -112,14 +112,20 @@
             [self.delegate linkFailed:reason];
     });
 }
+- (void)pauseInput {
+    inputPaused = YES;
+}
 - (void)post:(NSDictionary *)msg {
-    if (closed || !writer)
+    BOOL heartbeat = [msg[@"op"] isEqual:@"ping"];
+    if (closed || !writer || (inputPaused && !heartbeat))
         return;
     NSData *d = message(msg);
     if (!d || d.length > MWMaxCommandBytes + sizeof(MWHeader))
         return;
     dispatch_async(writer, ^{
-        if (!self->closed && !ioWrite(self->input.fileHandleForWriting.fileDescriptor, d.bytes, d.length)) {
+        if (self->closed || (self->inputPaused && !heartbeat))
+            return;
+        if (!ioWrite(self->input.fileHandleForWriting.fileDescriptor, d.bytes, d.length)) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (!self->closed)
                     [self.delegate linkFailed:@"无法发送控制消息"];

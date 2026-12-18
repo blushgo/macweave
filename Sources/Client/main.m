@@ -10,6 +10,7 @@ static Link *linkSession;
 static double live, lastBeat, lastFrame, nextTry, sampleTime, lastRequest;
 static int delivered, tries, menuDepth, extra, latestSeq;
 static BOOL waiting, connected, started, paused, dirty, shuttingDown, applying;
+static BOOL remoteLocked;
 static NSString *state, *applied, *delivery, *note;
 static __weak Twin *armed;
 static MWConnectionPanel *status;
@@ -135,7 +136,12 @@ static void displayStatus(void) {
                                                               delivery ?: @"正在接收窗口画面…", mini, extra]
                                  : @"通过已配对的 SSH 直连\n连接时自动同步窗口，退出后释放远程会话。";
     NSString *hint =
-        note ?: (connected ? @"在「远程窗口」菜单可切换和还原远程窗口。" : @"请保持两台 Mac 已登录并解锁。");
+        note ?: (connected ? @"在「远程窗口」菜单可切换和还原远程窗口。" : @"请保持本机解锁，远程 Mac 已登录。");
+    if (remoteLocked) {
+        summary = @"SSH 已连接  ·  正在等待解锁";
+        detail = @"窗口同步和键鼠控制已暂停。\n在远程 Mac 上解锁后，窗口会自动恢复。";
+        hint = @"点击「断开连接」可停止等待。";
+    }
     if (!endpoint) {
         detail = @"先在远程 Mac 上安装 MacWeave Host，并确认本机可通过 SSH 免交互登录。";
         hint = @"点击「设置连接…」填写用户名和两台 Mac 的 IPv4 地址。";
@@ -229,18 +235,36 @@ static void menus(void) {
     }
     NSApp.mainMenu = bar;
 }
-static void disconnect(void) {
+static void stopViewing(void) {
     if (activity) {
         [NSProcessInfo.processInfo endActivity:activity];
         activity = nil;
     }
-    waiting = NO;
     connected = NO;
+    resetWindows();
+    live = 0;
+    lastFrame = 0;
+}
+static void awaitUnlock(void) {
+    remoteLocked = YES;
+    waiting = YES;
+    tries = 0;
+    state = @"远程 Mac 已锁屏";
+    [linkSession pauseInput];
+    stopViewing();
+    displayStatus();
+    if (NSApp.active)
+        [status makeKeyAndOrderFront:nil];
+    else
+        [status orderFront:nil];
+}
+static void disconnect(void) {
+    waiting = NO;
+    remoteLocked = NO;
     nextTry = 0;
     [linkSession close];
     linkSession = nil;
-    resetWindows();
-    live = 0;
+    stopViewing();
     lastBeat = 0;
 }
 static void start(void) {
@@ -456,10 +480,10 @@ static void position(void) {
     showStatus();
     start();
     repeat(.1, ^{
-        if ((waiting || connected) && isLocked()) {
+        if ((waiting || connected || nextTry > 0) && isLocked()) {
             disconnect();
             paused = YES;
-            state = @"锁屏后已断开";
+            state = @"本机锁屏后已断开";
             return;
         }
         if (paused && !isLocked()) {
@@ -472,12 +496,14 @@ static void position(void) {
             fail(@"连接远程 Mac 超时", YES);
             return;
         }
-        if (connected) {
+        if (connected || remoteLocked) {
             static double ping;
             if (now() - ping > 1.3) {
                 ping = now();
                 [linkSession post:@{@"op" : @"ping"}];
             }
+        }
+        if (connected) {
             if (now() - lastBeat > 7 || (live && now() - live > 10)) {
                 fail(@"远端暂无响应", YES);
                 return;
@@ -528,14 +554,23 @@ static void position(void) {
 }
 - (void)receive:(NSDictionary *)m {
     NSString *event = m[@"event"];
+    if (remoteLocked) {
+        if ([event isEqual:@"pong"])
+            lastBeat = now();
+        if ([event isEqual:@"unlocked"]) {
+            // Retire the old decoder and input queue. The new host instance
+            // rechecks permissions, session ownership and the screen lock.
+            disconnect();
+            state = @"远程 Mac 已解锁，正在恢复窗口…";
+            nextTry = now() + .65;
+            displayStatus();
+        }
+        return;
+    }
     lastBeat = now();
-    if ([event isEqual:@"hello"]) {
+    if (waiting && [event isEqual:@"hello"]) {
         if ([m[@"v"] intValue] != MWProtocolVersion) {
             fail(@"请更新两端应用", NO);
-            return;
-        }
-        if ([m[@"locked"] boolValue]) {
-            fail(@"请先解锁远程 Mac", NO);
             return;
         }
         if ([m[@"busy"] boolValue]) {
@@ -546,6 +581,13 @@ static void position(void) {
             fail(@"请在远端检查录屏和辅助功能授权", NO);
             return;
         }
+        if ([m[@"locked"] boolValue]) {
+            if ([m[@"holding"] isEqual:@YES])
+                awaitUnlock();
+            else
+                fail(@"请先解锁远程 Mac 或更新 MacWeave Host", NO);
+            return;
+        }
         tries = 0;
         waiting = NO;
         connected = YES;
@@ -554,6 +596,12 @@ static void position(void) {
                                                          reason:@"显示远程应用窗口"];
         state = @"已连接远程 Mac";
         updateMenus();
+        return;
+    }
+    if (!connected)
+        return;
+    if ([event isEqual:@"locked"]) {
+        awaitUnlock();
         return;
     }
     if ([event isEqual:@"error"]) {
@@ -574,7 +622,7 @@ static void position(void) {
 }
 - (void)preview:(NSData *)data header:(MWHeader)h {
     Twin *w = twins[@(h.wid)];
-    if (!w || h.epoch < w.birth || isLocked())
+    if (!connected || !w || h.epoch < w.birth || isLocked())
         return;
     if (w.epoch && [video[@"id"] isEqual:@(h.wid)] && now() - lastFrame < 1.8)
         return;

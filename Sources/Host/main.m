@@ -2,77 +2,115 @@
 #import "Capture.h"
 #import "Bridge.h"
 #import "Catalog.h"
+#import "Session.h"
 
 static int output = -1;
 static dispatch_queue_t writer;
 static atomic_int queued;
 static atomic_bool ended;
 static double heartbeat;
-static BOOL connected;
+static _Atomic(MWSessionPhase) phase;
+static BOOL canWait;
 BOOL congested(void) {
-    return queued > 5 * 1024 * 1024 || ended;
+    return phase != MWStreaming || queued > 5 * 1024 * 1024 || ended;
 }
-BOOL sendPacket(NSData *data) {
-    if (ended || queued > 10 * 1024 * 1024 || !data.length || output < 0)
+static BOOL enqueue(NSData *data, BOOL status) {
+    if (ended || (!status && (phase != MWStreaming || queued > 10 * 1024 * 1024)) || !data.length || output < 0)
         return NO;
     atomic_fetch_add(&queued, (int)data.length);
     dispatch_async(writer, ^{
-        if (!ended && !ioWrite(output, data.bytes, data.length))
+        // Discard queued frames and catalog events when the screen locks.
+        if (!ended && (status || phase == MWStreaming) && !ioWrite(output, data.bytes, data.length))
             ended = YES;
         atomic_fetch_sub(&queued, (int)data.length);
     });
     return YES;
 }
+BOOL sendPacket(NSData *data) {
+    return enqueue(data, NO);
+}
 void notifyClient(NSDictionary *d) {
     sendPacket(message(d));
 }
-static void finish(void) {
-    ended = YES;
+static void stopSharing(void) {
     endCatalog();
     releaseInput();
     shutdownDisplays();
+}
+static void finish(void) {
+    ended = YES;
+    stopSharing();
     [NSApp terminate:nil];
+}
+static void checkSession(void) {
+    MWSessionPhase previous = phase;
+    if (previous != MWStreaming && previous != MWWaitingForUnlock)
+        return;
+    MWSessionPhase next = checkScreen(previous, isLocked(), canWait);
+    if (next == previous)
+        return;
+    phase = next;
+    if (next == MWRefused) {
+        finish();
+    } else if (next == MWWaitingForUnlock) {
+        stopSharing();
+        enqueue(message(@{@"event" : @"locked"}), YES);
+    } else {
+        enqueue(message(@{@"event" : @"unlocked"}), YES);
+        // The viewer closes this channel on receipt. Bound the wait if it stalls.
+        later(3, ^{
+            finish();
+        });
+    }
 }
 static void handle(NSDictionary *d) {
     NSString *op = d[@"op"];
     if (ended)
         return;
-    if (!connected) {
+    if (phase == MWAwaitHello) {
         if (![op isEqual:@"hello"] || [d[@"v"] intValue] != MWProtocolVersion) {
             ended = YES;
             return;
         }
         BOOL sc = CGPreflightScreenCaptureAccess(), ax = AXIsProcessTrusted(), locked = isLocked();
         int lock = claimSession();
-        connected = sc && ax && !locked && lock >= 0;
-        notifyClient(@{
+        canWait = [d[@"waitForUnlock"] isEqual:@YES];
+        phase = beginSession(sc && ax, lock < 0, locked, canWait);
+        enqueue(message(@{
             @"event" : @"hello",
             @"v" : @(MWProtocolVersion),
             @"sc" : @(sc),
             @"ax" : @(ax),
             @"locked" : @(locked),
-            @"busy" : @(lock < 0)
-        });
-        if (!connected) {
+            @"busy" : @(lock < 0),
+            @"holding" : @(phase == MWWaitingForUnlock)
+        }), YES);
+        if (phase == MWRefused) {
             later(.3, ^{
                 finish();
             });
             return;
         }
         heartbeat = now();
-        startCatalog();
+        if (phase == MWStreaming)
+            startCatalog();
         return;
     }
-    if ([op isEqual:@"ping"]) {
-        heartbeat = now();
-        notifyClient(@{@"event" : @"pong"});
-        return;
-    }
-    if ([op isEqual:@"bye"] || isLocked()) {
+    if ([op isEqual:@"bye"]) {
         finish();
         return;
     }
-    request(d);
+    checkSession();
+    if (phase != MWStreaming && phase != MWWaitingForUnlock)
+        return;
+    if ([op isEqual:@"ping"]) {
+        heartbeat = now();
+        if (queued < 1024 * 1024)
+            enqueue(message(@{@"event" : @"pong"}), YES);
+        return;
+    }
+    if (phase == MWStreaming)
+        request(d);
 }
 static void run(NSString *token) {
     int input = sessionChannel(token, NO);
@@ -102,11 +140,14 @@ static void run(NSString *token) {
         ended = YES;
     });
     repeat(.18, ^{
-        if (ended || now() - heartbeat > 8 || (connected && isLocked()))
+        if (ended || now() - heartbeat > 8)
             finish();
+        else
+            checkSession();
     });
     repeat(4, ^{
-        if (connected && (!AXIsProcessTrusted() || !CGPreflightScreenCaptureAccess()))
+        if ((phase == MWStreaming || phase == MWWaitingForUnlock) &&
+            (!AXIsProcessTrusted() || !CGPreflightScreenCaptureAccess()))
             finish();
     });
 }
