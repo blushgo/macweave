@@ -1,5 +1,8 @@
 #import "Desktop.h"
 #import "Access.h"
+#import "Input.h"
+#import "Displays.h"
+#import "Outbox.h"
 #import "Capture.h"
 #import "Bridge.h"
 #import "Catalog.h"

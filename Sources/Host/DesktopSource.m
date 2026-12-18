@@ -1,5 +1,6 @@
 #import "DesktopSource.h"
 #import "Access.h"
+#import "Input.h"
 #import "VideoSize.h"
 #import <Carbon/Carbon.h>
 

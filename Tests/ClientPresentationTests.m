@@ -91,6 +91,13 @@ static TestApplication *app;
 #define MWLoginWindow TestViewer
 #define isLocked() localLock
 #define NSApp ((NSApplication *)(id)app)
+// Compile the controller and application delegate with the substitutions above.
+// Tools/test.sh leaves these files out of the separately compiled client sources.
+#include "../Sources/Client/Library.m"
+#include "../Sources/Client/Controller.m"
+#include "../Sources/Client/Controller+Menus.m"
+#include "../Sources/Client/Controller+Login.m"
+#include "../Sources/Client/Controller+Messages.m"
 #include "../Sources/Client/main.m"
 
 #undef NSApp

@@ -1,4 +1,5 @@
 #import "Access.h"
+#import "Displays.h"
 #import "VirtualDisplay.h"
 // Runtime-only macOS interfaces. Existing screens are never reconfigured.
 // Use standard AXFullScreen if these interfaces or the required modes are absent.

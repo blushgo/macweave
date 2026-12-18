@@ -1,4 +1,5 @@
 #import "Access.h"
+#import "Menu.h"
 // Round trips use sibling indices plus every title. No menu is invoked by leaf name alone.
 static NSArray *menuTree(id parent, int depth, BOOL masked, int *budget) {
     NSMutableArray *items = [NSMutableArray array];

@@ -1,3 +1,4 @@
+#import "ClientApp.h"
 #import "TransferUI.h"
 #import "TransferPasteboard.h"
 #import "Windows.h"

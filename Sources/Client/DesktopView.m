@@ -1,3 +1,4 @@
+#import "ClientApp.h"
 #import "DesktopView.h"
 #import "Preferences.h"
 

@@ -1,5 +1,8 @@
 #import "Desktop.h"
 #import "Access.h"
+#import "Input.h"
+#import "Menu.h"
+#import "Displays.h"
 #import "Language.h"
 #import "Candidates.h"
 #import "SecurePointer.h"

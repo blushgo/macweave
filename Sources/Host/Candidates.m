@@ -1,6 +1,7 @@
 #import "Candidates.h"
 #import "Catalog.h"
 #import "Access.h"
+#import "Outbox.h"
 #import "Capture.h"
 #import "Composition.h"
 #import "Language.h"

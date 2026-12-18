@@ -1,3 +1,4 @@
+#import "ClientApp.h"
 #import "VideoSurface.h"
 #import "Preferences.h"
 #import "Windows.h"

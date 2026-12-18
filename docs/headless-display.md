@@ -7,7 +7,7 @@ MacWeave Display 让无头 Mac 在本机图形用户登录后拥有一块虚拟�
 仅在需要该主屏的远端 Mac 上执行。先确认能够通过其他方式管理这台 Mac。切换显示器可能改变窗口排列。已有的实体屏、镜像屏、多屏布局或未知的虚拟屏会阻止本组件建屏。
 
 1. 在源码根目录执行 `bash Tools/build.sh display`。若在另一台 Mac 上编译，请把生成的应用和 `Tools/display-login.sh` 复制给目标用户。
-2. 将 `build/MacWeave Display.app` 放到该用户的 `~/Applications/`，保持名称不变。需要更新时先停用旧登录项。
+2. 运行 `bash Tools/install.sh display`，或将 `build/MacWeave Display.app` 放到该用户的 `~/Applications/`，保持名称不变。需要更新时先停用旧登录项。
 3. 在已登录的目标用户下运行以下命令。无需管理员权限。
 
 ```sh
@@ -37,7 +37,7 @@ bash Tools/display-login.sh disable
 
 MacWeave Display maintains a virtual desktop for an already signed-in user. It requests 2560 × 1440 points with a 5120 × 2880 backing surface at 60 Hz. The host's temporary full-screen displays are independent. Actual video throughput can be lower.
 
-1. Build with `bash Tools/build.sh display`. Place `MacWeave Display.app` in the host user's `~/Applications/`.
+1. Build with `bash Tools/build.sh display`. Run `bash Tools/install.sh display`, or place `MacWeave Display.app` in the host user's `~/Applications/`.
 2. In the host user's GUI session, run `bash Tools/display-login.sh enable`. The script creates a per-user LaunchAgent and starts the display owner. No remote control service starts at login.
 3. Check `bash Tools/display-login.sh status` and `system_profiler SPDisplaysDataType`. Verify the mode across connect, full screen, disconnect and reconnect.
 4. Run `bash Tools/display-login.sh disable` before removing or replacing the app. Removing the only display can rearrange windows.
