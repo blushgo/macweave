@@ -162,6 +162,7 @@ static void pickWindow(Twin *w) {
     focusWindow(w, restore);
 }
 static void updateDock(void) {
+    dock.peerName = endpoint.user.capitalizedString;
     if (connected && !remoteLocked && MWDockEnabled())
         [dock update:[twins.allValues valueForKey:@"row"] front:front];
     else {
@@ -673,6 +674,10 @@ static void position(void) {
         else if (![NSRunningApplication.currentApplication activateFromApplication:source options:0])
             pendingDockWindow = nil;
     }];
+    dock.requestIcon = ^(NSDictionary *request) {
+        if (connected && !remoteLocked && !isLocked())
+            [linkSession post:request];
+    };
     endpoint = [MWEndpoint readFromURL:MWEndpoint.settingsURL];
     status = [[MWConnectionPanel alloc] initWithTarget:controller];
     menus();
@@ -850,6 +855,10 @@ static void position(void) {
     }
     if ([event isEqual:@"candidates"] && connected && [m[@"id"] isEqual:front] && armed == twins[front])
         showCandidates(armed, m);
+    if ([event isEqual:@"dockIcon"] && MWDockEnabled() && !isLocked()) {
+        [dock receiveIcon:m];
+        return;
+    }
     if ([event isEqual:@"list"])
         listing(m);
     if ([event isEqual:@"menus"] && [front isEqual:m[@"id"]] && [twins[front].row[@"pid"] isEqual:m[@"pid"]]) {

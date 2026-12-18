@@ -11,8 +11,16 @@ static int fixture(void) {
         return 2;
     NSDictionary *info = MWReadDockIdentity(STDIN_FILENO);
     if (info.count != 2 || ![info[@"app"] isEqual:@"测试应用"] ||
-        ![@[ @"com.test.app", @"" ] containsObject:info[@"bundle"]])
+        ![@[ @"com.test.app", @"com.test.icon", @"" ] containsObject:info[@"bundle"]])
         return 3;
+    if ([info[@"bundle"] isEqual:@"com.test.icon"]) {
+        NSData *image = MWReadDockPixels(STDIN_FILENO);
+        if (image.length != MWDockBytes)
+            return 7;
+        for (NSUInteger i = 0; i < image.length; i++)
+            if (((const uint8_t *)image.bytes)[i] != (i & 255))
+                return 8;
+    }
     if (write(STDOUT_FILENO, "A", 1) != 1)
         return 4;
     char byte;
@@ -23,6 +31,9 @@ static int fixture(void) {
             return 5;
     }
     return 0;
+}
+static NSURL *bundleForExecutable(NSURL *exe) {
+    return exe.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent;
 }
 static void waitFor(BOOL (^ready)(void)) {
     NSDate *end = [NSDate dateWithTimeIntervalSinceNow:4];
@@ -45,8 +56,11 @@ static NSDictionary *row(int window, int pid, NSString *bundle) {
 int main(int argc, const char **argv) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
-        if ([[NSString stringWithUTF8String:argv[0]].lastPathComponent isEqual:@"MacWeaveDock"])
-            return fixture();
+        if ([[NSString stringWithUTF8String:argv[0]].lastPathComponent isEqual:@"MacWeaveDock"]) {
+            int result = fixture();
+            MWRemoveDockCopy(bundleForExecutable([NSURL fileURLWithPath:@(argv[0])]));
+            return result;
+        }
         NSURL *folder = [NSURL fileURLWithPath:@"build/DockFixtures"];
         if (argc == 2 && !strcmp(argv[1], "--abrupt-exit")) {
             // Exit without invoking reset or ARC destruction of the manager.
@@ -63,12 +77,17 @@ int main(int argc, const char **argv) {
         MWDock *dock = [[MWDock alloc] initWithHelpers:folder pick:^(pid_t pid, NSNumber *window, NSNumber *owner) {
             events[@(pid)] = @[window, owner];
         }];
+        for (NSString *invalid in @[@"../escape", @".hidden", @" : ", @"\n", @"nested/name", @"ab\u202Ecd"])
+            assert([MWDockName(invalid, @"safe") isEqual:@"safe"]);
+        dock.peerName = @"Test Mac";
         NSDictionary *a = row(10, 3, @"com.test.app"), *b = row(11, 4, @"com.test.app");
         NSDictionary *other = row(12, 5, @"../forbidden");
         NSDictionary *unavailable = @{@"id" : @13, @"pid" : @6, @"ax" : @NO};
         [dock update:@[a, b, other, unavailable] front:@11];
         NSTask *first = helper(dock, @"b:com.test.app"), *second = helper(dock, @"p:5");
         assert(first && second && ![first.executableURL isEqual:second.executableURL]);
+        NSURL *copy = bundleForExecutable(first.executableURL);
+        assert([copy.lastPathComponent isEqual:@"测试应用 · Test Mac.app"]);
         assert([[dock valueForKey:@"entries"] count] == 2);
         waitFor(^BOOL{ return events.count == 2; });
         NSNumber *pid = @(first.processIdentifier);
@@ -90,6 +109,7 @@ int main(int argc, const char **argv) {
         waitFor(^BOOL{ return [events[pid][0] isEqual:@10]; });
         sendEvent(first, @"Q");
         waitFor(^BOOL{ return !helper(dock, @"b:com.test.app"); });
+        assert(![NSFileManager.defaultManager fileExistsAtPath:copy.path]);
         [dock update:@[a] front:@10];
         assert(!helper(dock, @"b:com.test.app")); // No respawn after manual Quit.
         [dock reset];
@@ -100,6 +120,27 @@ int main(int argc, const char **argv) {
         [dock reset]; // Discard any in-flight activation.
         waitFor(^BOOL{ return !fresh.running; });
         assert(!events.count && fresh.terminationStatus == 0);
+        NSMutableArray *requests = [NSMutableArray array];
+        dock.requestIcon = ^(NSDictionary *d) { [requests addObject:d]; };
+        NSDictionary *icon = row(75, 13, @"com.test.icon");
+        [dock update:@[icon] front:@75];
+        [dock update:@[icon] front:@75];
+        assert(requests.count == 1);
+        NSDictionary *q = requests.firstObject;
+        assert(q.count == 4 && [q[@"op"] isEqual:@"dockIcon"] && [q[@"id"] isEqual:@75] && [q[@"pid"] isEqual:@13]);
+        NSTask *imageTask = helper(dock, @"b:com.test.icon");
+        NSMutableData *pixels = [NSMutableData dataWithLength:MWDockBytes];
+        for (NSUInteger i = 0; i < pixels.length; i++)
+            ((uint8_t *)pixels.mutableBytes)[i] = i & 255;
+        NSString *rgba = [pixels base64EncodedStringWithOptions:0];
+        [dock receiveIcon:@{@"token" : q[@"token"], @"rgba" : @"bad"}];
+        [dock receiveIcon:@{@"token" : NSUUID.UUID.UUIDString, @"rgba" : rgba}];
+        [dock receiveIcon:@{@"token" : q[@"token"], @"rgba" : rgba}];
+        waitFor(^BOOL{ return events[@(imageTask.processIdentifier)] != nil; });
+        [dock reset];
+        waitFor(^BOOL{ return !imageTask.running; });
+        assert(imageTask.terminationStatus == 0);
+        assert(![NSFileManager.defaultManager fileExistsAtPath:bundleForExecutable(imageTask.executableURL).path]);
         NSTask *driver = [NSTask new];
         driver.executableURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[0]]];
         driver.arguments = @[ @"--abrupt-exit" ];
@@ -113,7 +154,7 @@ int main(int argc, const char **argv) {
         assert(child > 1);
         // Signal zero only tests whether our own fixture still exists.
         waitFor(^BOOL{ return kill(child, 0) < 0 && errno == ESRCH; });
-        puts("OK: distinct Dock entries, grouping, focus, restore, metadata, Quit and abrupt parent exit.");
+        puts("OK: named Dock copies, icon pipe, grouping, focus, restore, Quit and abrupt parent exit.");
     }
     return 0;
 }

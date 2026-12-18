@@ -22,6 +22,8 @@
 
 ## 数据范围
 
+启用程序坞入口时，客户端按需接收远程应用图标。客户端只在内存中处理图标像素。入口是已签名组件的临时副本，文件名含应用名和远端用户名，不含文稿标题。入口退出时清理副本。系统历史可能保留名称，强制结束所有进程后也可能留下临时文件。
+
 Host 中的排除列表按完整 Bundle ID 匹配，忽略大小写。非空时暂停整个主屏共享并略过身份不明的应用。修改后请断开重连。不同 Bundle ID 的辅助进程需要分别排除。其他应用转述的内容、菜单和截图仍可能暴露敏感信息。请在共享前核对范围。排除列表无法限制同一 SSH 用户直接操作自己的文件或更改偏好。
 
 应用名和 Bundle ID 可用于本机程序坞。退出客户端或远端锁屏会关闭入口，系统仍可能保留最近使用的项目。剪贴板、文件和应用声音分别默认关闭。Host 放开某项后，获准的 SSH 客户端能够请求相应数据。自带客户端还要求手动选择，其他客户端未必有相同确认步骤。传送纯文本会替换接收方的剪贴板。文件上传到远端收件箱，下载只接收发件箱中唯一的非隐藏文件。已经保存的文件不会随断开连接自动删除。声音可能包含同一应用所有窗口的对话或媒体。
@@ -39,6 +41,8 @@ Host 中的排除列表按完整 Bundle ID 匹配，忽略大小写。非空时�
 Sharing the primary display is opt-in. When enabled, the connected viewer can see and operate the current desktop, Dock, menu bar, notifications and content omitted by individual window filters. A background desktop still receives periodic previews. Close the desktop viewer to stop that stream. Disable the option on the host and disconnect to end sharing across sessions. An account preference cannot restrict someone who already has shell access as that user.
 
 ## Before connecting
+
+Dock entries use temporary copies of signed local helpers named after the remote application and user. Document titles are excluded from these filenames. The viewer handles remote icon pixels in memory. The copies are removed on exit, though system history can retain names and a forced shutdown can leave temporary files.
 
 The optional [display login script](docs/headless-display.md#english) installs a per-user LaunchAgent only when explicitly enabled. It starts the virtual display owner without starting a remote session.
 

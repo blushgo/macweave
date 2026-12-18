@@ -7,7 +7,7 @@ mkdir -p build
 xcrun clang -fobjc-arc -mmacosx-version-min=15.0 -O2 -Wall -ISources/Common \
     Sources/Dock/main.m -framework Foundation -framework AppKit -o build/MacWeaveDock
 
-# Give each slot its own signed identity. Nothing is created at connection time.
+# Each slot is signed once. The viewer can rename a copy without changing its contents.
 for ((i=1; i<=slots; i++)); do
   helper="$contents/Helpers/MWDock$i.app"
   mkdir -p "$helper/Contents/MacOS"

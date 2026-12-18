@@ -1,5 +1,6 @@
 #import "Dock.h"
 #import "DockPipe.h"
+#include <fcntl.h>
 
 BOOL MWDockEnabled(void) {
     return ![NSUserDefaults.standardUserDefaults boolForKey:@"HideRemoteAppsInDock"];
@@ -11,6 +12,7 @@ void MWSetDockEnabled(BOOL enabled) {
 @interface MWDockEntry : NSObject
 @property(strong) NSTask *task;
 @property(strong) NSNumber *window, *owner;
+@property(copy) NSString *iconToken;
 @end
 @implementation MWDockEntry
 @end
@@ -22,6 +24,23 @@ static NSString *bundleID(NSDictionary *row) {
     NSCharacterSet *valid = [NSCharacterSet characterSetWithCharactersInString:
         @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-"];
     return [s rangeOfCharacterFromSet:valid.invertedSet].location == NSNotFound ? s : @"";
+}
+
+// Dock takes the title from the bundle's filename, not the process name.
+// Copy only a bundled, signed slot. Never mutate the executable or Info.plist.
+static NSURL *namedCopy(NSURL *source, NSString *name, NSString *peer) {
+    char path[PATH_MAX];
+    NSString *pattern = [NSTemporaryDirectory() stringByAppendingPathComponent:@"MacWeaveDock-XXXXXX"];
+    if (strlcpy(path, pattern.fileSystemRepresentation, sizeof path) >= sizeof path || !mkdtemp(path))
+        return nil;
+    NSURL *base = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:YES relativeToURL:nil];
+    NSString *label = [NSString stringWithFormat:@"%@ · %@.app", name, peer];
+    NSURL *dest = [base URLByAppendingPathComponent:label isDirectory:YES];
+    if (![NSFileManager.defaultManager copyItemAtURL:source toURL:dest error:nil]) {
+        MWRemoveDockCopy(dest);
+        return nil;
+    }
+    return dest;
 }
 
 // Prefer the frontmost window, then the last focused visible window of this
@@ -50,19 +69,19 @@ static int preference(NSDictionary *row, NSNumber *front, MWDockEntry *old) {
     return self;
 }
 - (void)start:(MWDockEntry *)entry key:(NSString *)key row:(NSDictionary *)row {
-    NSString *name = row[@"app"];
-    if (![name isKindOfClass:NSString.class] || !name.length || name.length > 80 ||
-        [name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound)
-        name = @"远程应用";
+    NSString *name = MWDockName(row[@"app"], @"远程应用");
     NSMutableData *info = [[NSJSONSerialization dataWithJSONObject:@{@"app" : name, @"bundle" : bundleID(row)}
                                                            options:0 error:nil] mutableCopy];
     if (!info || info.length >= 2048)
         return;
     [info appendBytes:"\n" length:1];
     NSUInteger slot = available.firstIndex;
-    NSString *path = [NSString stringWithFormat:@"MWDock%lu.app/Contents/MacOS/MacWeaveDock", slot];
+    NSString *path = [NSString stringWithFormat:@"MWDock%lu.app", slot];
+    NSURL *copy = namedCopy([directory URLByAppendingPathComponent:path], name, MWDockName(self.peerName, @"远程"));
+    if (!copy)
+        return;
     NSTask *task = [NSTask new];
-    task.executableURL = [directory URLByAppendingPathComponent:path];
+    task.executableURL = [copy URLByAppendingPathComponent:@"Contents/MacOS/MacWeaveDock"];
     NSPipe *control = [NSPipe pipe], *events = [NSPipe pipe];
     task.standardInput = control;
     task.standardOutput = events;
@@ -70,6 +89,7 @@ static int preference(NSDictionary *row, NSNumber *front, MWDockEntry *old) {
     __weak MWDock *weakSelf = self;
     __weak MWDockEntry *weakEntry = entry;
     task.terminationHandler = ^(NSTask *ended) {
+        MWRemoveDockCopy(copy);
         events.fileHandleForReading.readabilityHandler = nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             MWDock *manager = weakSelf;
@@ -81,8 +101,10 @@ static int preference(NSDictionary *row, NSNumber *front, MWDockEntry *old) {
             weakEntry.task = nil;
         });
     };
-    if (![task launchAndReturnError:nil])
+    if (![task launchAndReturnError:nil]) {
+        MWRemoveDockCopy(copy);
         return;
+    }
     [available removeIndex:slot];
     entry.task = task;
     events.fileHandleForReading.readabilityHandler = ^(NSFileHandle *file) {
@@ -100,8 +122,37 @@ static int preference(NSDictionary *row, NSNumber *front, MWDockEntry *old) {
                 manager->activate(target.task.processIdentifier, target.window, target.owner);
         });
     };
-    if (![control.fileHandleForWriting writeData:info error:nil])
+    if (![control.fileHandleForWriting writeData:info error:nil]) {
         [control.fileHandleForWriting closeAndReturnError:nil];
+    } else if (self.requestIcon) {
+        entry.iconToken = NSUUID.UUID.UUIDString;
+        self.requestIcon(@{@"op" : @"dockIcon", @"id" : row[@"id"], @"pid" : row[@"pid"],
+                           @"token" : entry.iconToken});
+    }
+}
+- (void)receiveIcon:(NSDictionary *)packet {
+    NSString *encoded = packet[@"rgba"];
+    if (![encoded isKindOfClass:NSString.class] || encoded.length != (MWDockBytes + 2) / 3 * 4)
+        return;
+    for (MWDockEntry *entry in entries.allValues) {
+        if (![entry.iconToken isEqual:packet[@"token"]] || !entry.task.running)
+            continue;
+        NSData *data = [[NSData alloc] initWithBase64EncodedString:encoded options:0];
+        if (data.length != MWDockBytes)
+            return;
+        entry.iconToken = nil;
+        NSPipe *pipe = entry.task.standardInput;
+        int fd = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_DUPFD_CLOEXEC, 0);
+        if (fd < 0)
+            return;
+        // A pipe can hold less than one icon. Never block the viewer's event loop.
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            NSFileHandle *sink = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
+            [sink writeData:data error:nil];
+            [sink closeFile];
+        });
+        return;
+    }
 }
 - (void)remove:(NSString *)key {
     NSPipe *pipe = entries[key].task.standardInput;

@@ -4,6 +4,7 @@
 #import "WindowDiscovery.h"
 #import "Capture.h"
 #import "PreviewPolicy.h"
+#import "DockIcon.h"
 #import <dlfcn.h>
 
 // AXWindows can omit every window on other Spaces. Query membership without
@@ -343,6 +344,15 @@ void request(NSDictionary *d) {
     }
     if ([t isEqual:@"desktopInput"]) {
         [desktop input:d focused:currentID row:byID[currentID] window:refs[currentID]];
+        return;
+    }
+    if ([t isEqual:@"dockIcon"]) {
+        NSNumber *key = d[@"id"];
+        if ([key isKindOfClass:NSNumber.class] && !congested()) {
+            NSDictionary *packet = MWDockIconReply(byID[key], d);
+            if (packet)
+                notifyClient(packet);
+        }
         return;
     }
     if ([t isEqual:@"preheat"]) {
