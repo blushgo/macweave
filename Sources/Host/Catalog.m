@@ -58,7 +58,7 @@ static NSDictionary *catalog(SCShareableContent *c, BOOL mirrors) {
     NSMutableDictionary *parents = [NSMutableDictionary dictionary], *kinds = [NSMutableDictionary dictionary];
     for (SCWindow *w in c.windows) {
         pid_t p = w.owningApplication.processID;
-        if ((!mirrors && (!MWDesktopAllowed || p != current)) ||
+        if ((!mirrors && (!MWDesktopAllowed || p != current || !w.isOnScreen)) ||
             p <= 1 || p == getpid() || w.windowID == MWDesktopID || !goodRect(w.frame))
             continue;
         NSRunningApplication *a = owners[@(p)] ?: [NSRunningApplication runningApplicationWithProcessIdentifier:p];
@@ -282,9 +282,11 @@ static void scan(void) {
         return;
     scanning = YES;
     BOOL mirrors = syncing;
+    // Both modes need the same set of protected processes for the desktop
+    // filter. Limit the window scan inside catalog() without resetting the display.
     [SCShareableContent
         getShareableContentExcludingDesktopWindows:YES
-                               onScreenWindowsOnly:!mirrors
+                               onScreenWindowsOnly:NO
                                  completionHandler:^(SCShareableContent *c, NSError *e) {
                                      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                                          NSDictionary *state = c && !e && !isLocked() ? catalog(c, mirrors) : nil;
