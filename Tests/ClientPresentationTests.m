@@ -2,10 +2,23 @@
 // or touching the user's configured endpoint.
 #import "Windows.h"
 #import "LoginWindow.h"
+#import "AutoUnlock.h"
 #include <assert.h>
 
 static BOOL localLock, active;
-static int presentations, dismissals;
+static int presentations, dismissals, prepared;
+
+@interface TestLink : Link
+@end
+@implementation TestLink
+- (NSString *)unlockBinding { return @"synthetic"; }
+@end
+
+@interface TestOption : MWAutoUnlock
+@end
+@implementation TestOption
+- (BOOL)matches:(NSString *)value { return [value isEqual:@"synthetic"]; }
+@end
 
 @interface TestApplication : NSObject
 @end
@@ -32,6 +45,7 @@ static TestApplication *app;
     [_delegate windowWillClose:[NSNotification notificationWithName:NSWindowWillCloseNotification object:self]];
 }
 - (void)receiveLogin:(NSDictionary *)packet {}
+- (void)prepareAutoUnlock:(MWAutoUnlock *)option { prepared++; }
 - (void)tick {}
 @end
 
@@ -89,6 +103,30 @@ static void login(void) {
     localLock = YES;
     locked(YES);
     assert(!loginWindow && presentations == 4);
+    disconnect();
+
+    localLock = NO;
+    endpoint = [[MWEndpoint alloc] initWithUser:@"tester" source:@"192.0.2.1" address:@"192.0.2.2"];
+    autoUnlock = [[TestOption alloc] initWithDefaults:nil keychain:NULL];
+    for (int i = 0; i < 5; i++) {
+        active = i != 2;
+        foregroundConnect = i != 1;
+        waiting = YES;
+        linkSession = [TestLink new];
+        [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@YES, @"holding":@YES,
+                              @"ax":@YES, @"sc":@YES, @"loginView":@(i != 4),
+                              @"unlockAccount":i == 3 ? @"other" : @"tester"}];
+        active = YES;
+        [controller applicationDidBecomeActive:activation];
+        [controller viewLogin:nil];
+        assert(prepared == 1);
+        disconnect();
+    }
+    connected = YES;
+    unlockAccountMatches = YES;
+    linkSession = [TestLink new];
+    [controller receive:@{@"event":@"locked", @"loginView":@YES}];
+    assert(loginWindow && prepared == 1);
     disconnect();
 }
 

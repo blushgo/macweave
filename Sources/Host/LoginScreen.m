@@ -84,12 +84,27 @@ void MWCaptureLogin(void (^reply)(NSString *, NSData *, pid_t)) {
         }];
 }
 
+// Physical keys are predictable only for the supported ANSI layouts.
+static BOOL automaticLayout(void) {
+    CGEventFlags flags = CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);
+    if (flags & (kCGEventFlagMaskAlphaShift | kCGEventFlagMaskControl | kCGEventFlagMaskAlternate |
+                 kCGEventFlagMaskCommand | kCGEventFlagMaskShift))
+        return NO;
+    TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+    if (!source)
+        return NO;
+    NSString *layout = (__bridge NSString *)TISGetInputSourceProperty(source, kTISPropertyInputSourceID);
+    BOOL supported = [layout isEqual:@"com.apple.keylayout.ABC"] || [layout isEqual:@"com.apple.keylayout.US"];
+    CFRelease(source);
+    return supported;
+}
+
 @implementation MWLoginScreen {
     NSString *view, *ticket, *previous;
     double issued, prior, requested;
     pid_t owner;
     CGDirectDisplayID screen;
-    BOOL capturing;
+    BOOL capturing, submitted;
 }
 
 - (void)invalidate {
@@ -144,6 +159,7 @@ void MWCaptureLogin(void (^reply)(NSString *, NSData *, pid_t)) {
                     msg[@"jpeg"] = [jpeg base64EncodedStringWithOptions:0];
                     msg[@"ticket"] = session->ticket;
                     msg[@"keyboard"] = @([session allowsKeys]);
+                    msg[@"autoInput"] = @([msg[@"keyboard"] boolValue] && !session->submitted && automaticLayout());
                 } else {
                     [session invalidate];
                 }
@@ -162,7 +178,8 @@ void MWCaptureLogin(void (^reply)(NSString *, NSData *, pid_t)) {
     if (![op isEqual:@"loginPress"] || !MWLoginKey(d[@"code"], d[@"flags"]))
         return;
     BOOL valid = MWLoginTicket(d[@"ticket"], ticket, issued, previous, prior, now());
-    if (!valid || ![self allowsKeys]) {
+    BOOL automatic = [d[@"automatic"] isEqual:@YES];
+    if (!valid || ![self allowsKeys] || (automatic && (submitted || !automaticLayout()))) {
         [self invalidate];
         reply(@{@"event":@"loginStopped", @"view":identifier});
         return;
@@ -171,7 +188,8 @@ void MWCaptureLogin(void (^reply)(NSString *, NSData *, pid_t)) {
     CGKeyCode key = [d[@"code"] unsignedShortValue];
     CGEventRef down = CGEventCreateKeyboardEvent(NULL, key, true);
     CGEventRef up = CGEventCreateKeyboardEvent(NULL, key, false);
-    if (down && up && [self allowsKeys]) {
+    BOOL delivered = down && up && [self allowsKeys];
+    if (delivered) {
         CGEventSetFlags(down, [d[@"flags"] unsignedIntValue]);
         CGEventSetFlags(up, [d[@"flags"] unsignedIntValue]);
         CGEventPostToPid(owner, down);
@@ -181,7 +199,9 @@ void MWCaptureLogin(void (^reply)(NSString *, NSData *, pid_t)) {
         CFRelease(down);
     if (up)
         CFRelease(up);
-    if (key == 36 || key == 76)
+    if (!delivered || key == 36 || key == 76) {
+        submitted = YES;
         [self invalidate];
+    }
 }
 @end

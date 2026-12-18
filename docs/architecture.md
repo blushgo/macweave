@@ -87,10 +87,12 @@ Host 连接时读取共享偏好。通过已有 SSH 控制消息传送，锁屏�
 - [锁屏窗口](../Sources/Client/LoginWindow.m) 获得焦点后按需发送 `loginFrame`，同时只等待一个请求。切走或关闭窗口发送 `loginEnd`，清空画面并停用键盘。
 - [Host](../Sources/Host/LoginScreen.m) 核对控制台用户、锁屏状态、系统登录进程及主屏。ScreenCaptureKit 只包含该进程。拿不到可用画面时停止输入，不回退整屏或旧预览。
 - 启用键盘时，客户端在本机申请安全输入。每次 `loginPress` 附带视图标识和最近两帧之一的短时票据，收发两端均检查 1.25 秒时限。Host 重新检查前台、屏幕、安全输入和权限，仅向同一系统进程投递允许的物理按键。普通输入、菜单、剪贴板、文件和音频在等待期间始终关闭。
+- [自动解锁](../Sources/Client/AutoUnlock.m) 默认关闭。只有用户通过本机菜单登记后才允许读取本机钥匙串。客户端在首次握手时解析系统 OpenSSH 的主机校验诊断首行，将主机密钥指纹、用户名和两端地址绑定。格式不支持、身份变化、旧 Host 缺少 `unlockAccount` 或安全输入帧缺少 `autoInput` 时，保留手动解锁。
+- 主动连接已锁屏的远端时，前台窗口在连续有效画面上倒计时 3 秒。先暂停后续尝试，预检全部字符，再复用带票据的 `loginPress`。Host 为带 `automatic` 标记的按键额外检查布局及修饰键。键码可还原口令，禁止记录。仅在本次窗口 8 秒内收到 `unlocked` 后重新启用。
 
 ## 如何复测
 
-运行 `bash Tools/test.sh` 和 `bash Tools/build.sh`。自动检查不登录其他设备、不授予系统权限、不录制桌面。下列行为需要两台设备实测。
+运行 `bash Tools/test.sh` 和 `bash Tools/build.sh`。需要验证钥匙串读写时，另运行 `build/AutoUnlockTests --temporary-keychain`，它会创建并清理独立的测试钥匙串。自动检查不登录其他设备、不授予系统权限、不录制桌面。下列行为需要两台设备实测。
 
 | 步骤 | 应观察到 |
 | --- | --- |

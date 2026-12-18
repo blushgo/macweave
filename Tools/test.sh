@@ -25,9 +25,12 @@ for file in Sources/Client/*.m; do
   [[ "$file" == Sources/Client/main.m ]] || client+=("$file")
 done
 xcrun clang "${flags[@]}" "${libs[@]}" -framework Carbon -framework ApplicationServices -framework AVFoundation \
-  -framework CoreMedia -framework CoreVideo -framework ImageIO -framework VideoToolbox \
+  -framework CoreMedia -framework CoreVideo -framework ImageIO -framework VideoToolbox -framework Security \
   Tests/ClientPresentationTests.m "${client[@]}" -o build/ClientPresentationTests
 build/ClientPresentationTests
+xcrun clang "${flags[@]}" "${libs[@]}" -framework Security Tests/AutoUnlockTests.m Sources/Client/AutoUnlock.m \
+  -o build/AutoUnlockTests
+build/AutoUnlockTests
 xcrun clang "${flags[@]}" "${libs[@]}" Tests/WireTests.m -o build/WireTests
 build/WireTests
 xcrun clang "${flags[@]}" "${libs[@]}" Tests/CompositionTests.m -o build/CompositionTests

@@ -129,6 +129,7 @@ static void handle(NSDictionary *d) {
             @"transfer" : @(phase == MWStreaming ? allowedTransfers() : 0),
             @"appAudio" : @(phase == MWStreaming && MWAudioAllowed),
             @"holding" : @(phase == MWWaitingForUnlock),
+            @"unlockAccount" : loginEnabled() ? NSUserName() : @"",
             @"loginView" : @(phase == MWWaitingForUnlock && loginEnabled())
         }), MWStatus);
         if (phase == MWRefused) {

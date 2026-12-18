@@ -62,6 +62,7 @@ int main(int argc, char **argv) {
         NSDictionary *reply = expect(@"hello");
         assert([reply[@"holding"] boolValue] == lockedSignal);
         assert([reply[@"loginView"] boolValue] == (lockedSignal && allowed));
+        assert([reply[@"unlockAccount"] isEqual:(allowed ? NSUserName() : @"")]);
         if (!lockedSignal) {
             assert(phase == MWStreaming && starts == 1);
             handle(@{@"op" : @"loginFrame"});

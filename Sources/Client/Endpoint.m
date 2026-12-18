@@ -1,4 +1,5 @@
 #import "Endpoint.h"
+#import <CommonCrypto/CommonDigest.h>
 #include <arpa/inet.h>
 
 static BOOL validAddress(NSString *value) {
@@ -50,6 +51,31 @@ static BOOL validAddress(NSString *value) {
     return [values writeToURL:url error:error];
 }
 
+// This is an extra binding on top of OpenSSH's mandatory host verification.
+// Accept only the local verification trace available at the first handshake.
+// Unsupported OpenSSH versions or ambiguous diagnostics leave manual input intact.
+- (NSString *)unlockBindingForDiagnostics:(NSData *)diagnostics {
+    if (!diagnostics.length || diagnostics.length > 16384)
+        return nil;
+    NSString *text = [[NSString alloc] initWithData:diagnostics encoding:NSUTF8StringEncoding];
+    if (!text || [text componentsSeparatedByString:@"Server host key:"].count != 2)
+        return nil;
+    NSString *pattern = @"\\Adebug1: sshconnect\\.c:verify_host_key\\(\\):[0-9]+ "
+                        @"\\(bin=/usr/bin/ssh, pid=[0-9]+\\): Server host key: "
+                        @"([A-Za-z0-9@._+-]+ SHA256:[A-Za-z0-9+/]{43})\\r?\\n";
+    NSRegularExpression *trace = [NSRegularExpression regularExpressionWithPattern:pattern
+        options:0 error:nil];
+    NSTextCheckingResult *match = [trace firstMatchInString:text options:0 range:NSMakeRange(0, text.length)];
+    if (!match)
+        return nil;
+    NSString *key = [text substringWithRange:[match rangeAtIndex:1]];
+    NSString *tuple = [@[ self.source, self.user, self.address, key ] componentsJoinedByString:@"\n"];
+    NSData *bytes = [tuple dataUsingEncoding:NSUTF8StringEncoding];
+    unsigned char hash[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(bytes.bytes, (CC_LONG)bytes.length, hash);
+    return [[NSData dataWithBytes:hash length:sizeof(hash)] base64EncodedStringWithOptions:0];
+}
+
 - (NSArray<NSString *> *)sshArguments {
     // Only the fixed host command is parsed by a remote shell. Never interpolate endpoint values into it.
     return @[
@@ -60,6 +86,12 @@ static BOOL validAddress(NSString *value) {
         @"BatchMode=yes",
         @"-o",
         @"StrictHostKeyChecking=yes",
+        @"-o",
+        @"VerifyHostKeyDNS=no",
+        @"-o",
+        @"FingerprintHash=sha256",
+        @"-o",
+        @"LogVerbose=sshconnect.c:verify_host_key():*",
         @"-o",
         @"ClearAllForwardings=yes",
         @"-o",
