@@ -96,9 +96,16 @@ static void capture(MWComposition *c) {
         return;
     }
     CGRect parent = box(exactWindow(c.pid, c.parent));
-    if (!goodRect(parent) || congested()) {
-        finishSample(c, nil, parent, nil);
-        return;
+    switch (MWPanelSample(parent, congested())) {
+        case MWRetryPanel:
+            c.pending = NO;
+            schedule(c, .16);
+            return;
+        case MWNoPanel:
+            finishSample(c, nil, parent, nil);
+            return;
+        case MWReadPanel:
+            break;
     }
     [SCShareableContent getShareableContentExcludingDesktopWindows:YES
         onScreenWindowsOnly:YES

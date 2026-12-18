@@ -1,6 +1,12 @@
 #pragma once
 #import "Platform.h"
 
+// Backpressure says nothing about whether a previously visible strip is gone.
+typedef NS_ENUM(unsigned, MWCandidateSample) { MWRetryPanel, MWNoPanel, MWReadPanel };
+static inline MWCandidateSample MWPanelSample(CGRect parent, BOOL busy) {
+    return !goodRect(parent) ? MWNoPanel : busy ? MWRetryPanel : MWReadPanel;
+}
+
 // The system Pinyin candidate strip is hosted by the typing app on layer 20.
 // It is smaller than a document and can extend just outside the editing window.
 static inline BOOL MWPanelBounds(CGRect parent, CGRect panel) {

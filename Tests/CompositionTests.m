@@ -4,6 +4,10 @@
 int main(void) {
     @autoreleasepool {
         CGRect window = CGRectMake(162, 135, 856, 554);
+        for (int i = 0; i < 5; ++i)
+            assert(MWPanelSample(window, YES) == MWRetryPanel);
+        assert(MWPanelSample(window, NO) == MWReadPanel);
+        assert(MWPanelSample(CGRectZero, YES) == MWNoPanel);
         CGRect panel = CGRectMake(367, 501, 397, 28);
         assert(MWMatchesPanel(44, 44, 20, window, panel));
         assert(!MWMatchesPanel(0, 0, 20, window, panel));
