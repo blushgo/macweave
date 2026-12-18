@@ -2,15 +2,29 @@
 #import "DockPipe.h"
 #include <sys/stat.h>
 
-static NSImage *remoteIcon(NSString *name, NSString *bundle) {
-    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
-    NSURL *local = bundle.length ? [workspace URLForApplicationWithBundleIdentifier:bundle] : nil;
-    NSImage *icon = local.fileURL ? [workspace iconForFile:local.path] : nil;
+static NSImage *applicationImage(NSData *data) {
+    if (data.length != MWDockBytes)
+        return nil;
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    CGImageRef image = CGImageCreate(MWDockSide, MWDockSide, 8, 32, MWDockSide * 4, rgb,
+                                     (CGBitmapInfo)kCGImageAlphaPremultipliedLast, provider, NULL, true,
+                                     kCGRenderingIntentDefault);
+    CGDataProviderRelease(provider);
+    CGColorSpaceRelease(rgb);
+    if (!image)
+        return nil;
+    NSImage *icon = [[NSImage alloc] initWithCGImage:image size:NSMakeSize(256, 256)];
+    CGImageRelease(image);
+    return icon;
+}
+
+static NSImage *remoteIcon(NSString *name, NSImage *icon) {
     return [NSImage imageWithSize:NSMakeSize(256, 256) flipped:NO drawingHandler:^BOOL(NSRect rect) {
         if (icon) {
             [icon drawInRect:rect];
         } else {
-            [NSColor.systemIndigoColor setFill];
+            [[NSColor colorWithHue:(name.hash % 360) / 360.0 saturation:.68 brightness:.74 alpha:1] setFill];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, 20, 20) xRadius:48 yRadius:48] fill];
             NSString *letter = [name substringWithRange:[name rangeOfComposedCharacterSequenceAtIndex:0]];
             NSDictionary *attrs = @{NSFontAttributeName : [NSFont boldSystemFontOfSize:104],
@@ -33,9 +47,14 @@ static NSImage *remoteIcon(NSString *name, NSString *bundle) {
 @interface MWDockDelegate : NSObject <NSApplicationDelegate>
 @property(strong) NSRunningApplication *parent;
 @property(copy) NSString *name;
+@property(strong) NSImage *icon;
 @property double ready;
 @end
 @implementation MWDockDelegate
+- (void)refreshIcon {
+    NSApp.applicationIconImage = remoteIcon(self.name, self.icon);
+    [NSApp.dockTile display];
+}
 - (void)showRemoteWindow:(id)sender {
     double now = NSProcessInfo.processInfo.systemUptime;
     if (now < self.ready || self.parent.terminated)
@@ -48,6 +67,11 @@ static NSImage *remoteIcon(NSString *name, NSString *bundle) {
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     self.ready = NSProcessInfo.processInfo.systemUptime + .3;
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    [self refreshIcon];
+    // Dock can replace an early icon with the bundle default while registering a new regular app.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 450 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        [self refreshIcon];
+    });
 }
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
     [self showRemoteWindow:nil];
@@ -80,9 +104,23 @@ int main(void) {
         NSDictionary *info = MWReadDockIdentity(STDIN_FILENO);
         if (![info[@"app"] length] || parent.terminated)
             return 1;
+        [NSApplication sharedApplication];
+        __attribute__((objc_precise_lifetime)) MWDockDelegate *delegate = [MWDockDelegate new];
+        delegate.parent = parent;
+        delegate.name = info[@"app"];
+        delegate.ready = DBL_MAX;
+        NSApp.delegate = delegate;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            NSData *data = MWReadDockPixels(STDIN_FILENO);
+            if (data)
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    delegate.icon = applicationImage(data);
+                    [delegate refreshIcon];
+                });
             char byte;
             while (read(STDIN_FILENO, &byte, 1) == -1 && errno == EINTR) {}
+            // Also clean up if the parent disappeared without running its termination handler.
+            MWRemoveDockCopy(NSBundle.mainBundle.bundleURL);
             dispatch_async(dispatch_get_main_queue(), ^{
                 [NSApp terminate:nil];
             });
@@ -90,14 +128,6 @@ int main(void) {
             sleep(2);
             _exit(0);
         });
-        NSProcessInfo.processInfo.processName = [info[@"app"] stringByAppendingString:@" · MacWeave"];
-        [NSApplication sharedApplication];
-        __attribute__((objc_precise_lifetime)) MWDockDelegate *delegate = [MWDockDelegate new];
-        delegate.parent = parent;
-        delegate.name = info[@"app"];
-        delegate.ready = DBL_MAX;
-        NSApp.applicationIconImage = remoteIcon(delegate.name, info[@"bundle"]);
-        NSApp.delegate = delegate;
         [NSApp run];
         return 0;
     }
