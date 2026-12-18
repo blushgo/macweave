@@ -16,9 +16,12 @@ xcrun clang "${flags[@]}" "${libs[@]}" -framework AVFoundation Tests/SharingTest
 build/SharingTests
 xcrun clang "${flags[@]}" "${libs[@]}" Tests/SessionTests.m -o build/SessionTests
 build/SessionTests
+xcrun clang "${flags[@]}" "${libs[@]}" -framework ApplicationServices \
+  Tests/SettingsTests.m Sources/Client/SettingsWindow.m -o build/SettingsTests
+if [[ "${MW_TEST_APPKIT:-0}" == 1 ]]; then build/SettingsTests; fi
 xcrun clang "${flags[@]}" "${libs[@]}" -framework Carbon -framework ApplicationServices \
   Tests/LockedChannelTests.m Sources/Host/TransferServer.m -o build/LockedChannelTests
-for scenario in default private legacy still locked live desktop; do build/LockedChannelTests "$scenario"; done
+for scenario in default private legacy still locked live desktop stop; do build/LockedChannelTests "$scenario"; done
 echo "OK: lock screen opt-in, desktop-only transport, permission loss and queue retirement."
 client=()
 for file in Sources/Client/*.m; do

@@ -1,4 +1,5 @@
 #import "DesktopView.h"
+#import "Preferences.h"
 
 static Twin *window;
 static NSDictionary *source;
@@ -121,7 +122,7 @@ void showDesktop(void) {
     }
     if (!window.ready)
         return;
-    BOOL fullscreen = opening;
+    BOOL fullscreen = opening && !MWPreference(MWDesktopWindowed);
     opening = NO;
     if (window.miniaturized)
         [window deminiaturize:nil];

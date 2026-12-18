@@ -1,4 +1,4 @@
-#import "VideoSize.h"
+#import "VideoProfile.h"
 #import "PreviewPolicy.h"
 #import "AppAudio.h"
 #import "Desktop.h"
@@ -19,7 +19,7 @@
 @property(copy) NSString *audioToken;
 @property pid_t audioOwner;
 @property uint32_t wid, epoch;
-@property int width, height;
+@property int width, height, fps, bitrate;
 @property double started;
 @property(copy) BOOL (^loginValid)(void);
 @property(atomic) double lease, lastSent;
@@ -113,7 +113,7 @@ static BOOL loginContent(CVPixelBufferRef p) {
     return !stale && MWLoginFresh(self.lease, now()) && _loginValid && _loginValid();
 }
 - (BOOL)open:(SCContentFilter *)filter queue:(dispatch_queue_t)queue {
-    int fps = _loginValid ? MWLoginFPS : 60;
+    int fps = _loginValid ? MWLoginFPS : _fps;
     NSDictionary *spec =
         @{(__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder : @YES};
     OSStatus r = VTCompressionSessionCreate(NULL, _width, _height, kCMVideoCodecType_HEVC,
@@ -128,7 +128,7 @@ static BOOL loginContent(CVPixelBufferRef p) {
     PROP(kVTCompressionPropertyKey_ExpectedFrameRate, @(fps));
     PROP(kVTCompressionPropertyKey_MaxKeyFrameInterval, @(fps));
     PROP(kVTCompressionPropertyKey_MaxFrameDelayCount, @(_loginValid ? 1 : 3));
-    PROP(kVTCompressionPropertyKey_AverageBitRate, @(MAX(8000000, MIN(48000000, 3 * _width * _height))));
+    PROP(kVTCompressionPropertyKey_AverageBitRate, @(_loginValid ? MWVideoBitrate(_width, _height, nil) : _bitrate));
 #undef PROP
     if (VTCompressionSessionPrepareToEncodeFrames(encoder))
         return NO;
@@ -347,11 +347,15 @@ static BOOL loginContent(CVPixelBufferRef p) {
 - (void)followID:(uint32_t)num size:(CGSize)size window:(SCWindow *)w filter:(SCContentFilter *)filter {
     if (num == MWLoginID)
         return;
+    size = MWLimitedSize(size, _profile);
     int width = (int)size.width, height = (int)size.height;
     if (!MWValidVideoSize(width, height))
         return;
+    int fps = [_profile[@"fps"] intValue] ?: 60;
+    int bitrate = MWVideoBitrate(width, height, _profile[@"quality"]);
     if (_current && _current.wid == num && _current.width == width && _current.height == height &&
-        !_current->stale && (_current->encoded || now() - _current.started < 3.5))
+        _current.fps == fps && _current.bitrate == bitrate && !_current->stale &&
+        (_current->encoded || now() - _current.started < 3.5))
         return;
     if (now() < _retry)
         return;
@@ -360,6 +364,8 @@ static BOOL loginContent(CVPixelBufferRef p) {
     v.width = width;
     v.height = height;
     v.wid = num;
+    v.fps = fps;
+    v.bitrate = bitrate;
     if (w && num != MWDesktopID) {
         v.audioToken = _audioToken;
         v.audioOwner = w.owningApplication.processID;
@@ -385,6 +391,8 @@ static BOOL loginContent(CVPixelBufferRef p) {
         @"epoch" : @(v.epoch),
         @"width" : @(v.width),
         @"height" : @(v.height),
+        @"fps" : @(v.fps),
+        @"bitrate" : @(v.bitrate),
         @"encoded" : @(atomic_load(&v->encoded)),
         @"dropped" : @(atomic_load(&v->rejected))
     };

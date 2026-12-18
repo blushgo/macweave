@@ -41,9 +41,17 @@ For a headless host, [MacWeave Display](docs/headless-display.md#english) can ma
 
 If the SSH check fails, resolve the connection or host identity issue first. MacWeave never accepts a new host key on your behalf. Rebuilding either app may require granting permissions again.
 
+## Native settings
+
+Choose **MacWeave → 设置…** or press **Command-comma**. Common switches remain available in the menu. General manages the connection, launch behavior and optional automatic unlock. Display adjusts the live video size cap, frame rate target and bitrate preset. Defaults are native size up to 5K, 60 fps and balanced quality. Update both peers for live changes. These controls leave the physical display, previews and lock video unchanged.
+
+Windows controls independent mirrors, Dock entries and full screen on desktop open. Keyboard and Mouse controls ABC/Pinyin synchronization, Command shortcuts and scroll direction. Sharing and Security shows host permissions and the current session's optional text and file transfers. Only the host can grant access. Disconnecting resets both transfer switches.
+
+While connected, use **MacWeave** in the host menu bar to see the sharing mode, open host settings or disconnect. Otherwise launch MacWeave Host directly. Reconnect after saving changes. Disconnecting does not lock the host. Its existing idle and lock policy still applies.
+
 ## Optional desktop
 
-To add a full desktop, open MacWeave Host on the remote Mac, check **同时共享主屏桌面和 Dock**, choose **完成**, and reconnect. This is off by default on the host. The viewer opens a full-screen Space for the current primary display, including its menu bar and Dock. Independent app windows stay available. The display can include notifications and other content outside those windows. Review [security and privacy](SECURITY.md) first.
+To add a full desktop, open MacWeave Host on the remote Mac, check **共享主屏桌面和程序坞**, choose **完成**, and reconnect. This is off by default on the host. The viewer opens a full-screen Space for the current primary display, including its menu bar and Dock. Independent app windows stay available. The display can include notifications and other content outside those windows. Review [security and privacy](SECURITY.md) first.
 
 Use **远程窗口** or Shift-Command-D to return to the desktop. With the desktop focused, Control-Command-F toggles local full screen and Command-W closes only that viewer.
 
@@ -53,7 +61,7 @@ Opening or restoring an app from the remote Dock keeps the full-screen desktop i
 
 With both apps updated, you can connect while the signed-in host is locked, provided it is reachable and authorized. If it locks during a session, the client closes the mirrors and waits. Unlock the host to reconnect and refresh the window list automatically. Choose **断开连接** to cancel. Locking the client disconnects it.
 
-**Lock screen interaction is off by default.** Update both Macs. The viewer uses the same hardware HEVC pipeline for the isolated login process, up to 2560 × 1440 at a target of 30 fps. Static screens may produce fewer frames. If either peer lacks video support, you can still wait for unlock. Review [the privacy implications](SECURITY.md#when-the-host-locks). Enable desktop sharing and **允许查看系统锁屏并用键盘解锁** in MacWeave Host, leave exclusions empty, save and reconnect. If the host is already locked or locks during use, the foreground client opens the system lock screen automatically. A background client waits until you switch back. Close the viewer to keep waiting and choose **查看锁屏** to reopen it.
+**Lock screen interaction is off by default.** Update both Macs. The viewer uses the same hardware HEVC pipeline for the isolated login process, up to 2560 × 1440 at a target of 30 fps. Static screens may produce fewer frames. If either peer lacks video support, you can still wait for unlock. Review [the privacy implications](SECURITY.md#when-the-host-locks). Enable desktop sharing and **允许锁屏交互** in MacWeave Host, leave exclusions empty, save and reconnect. If the host is already locked or locks during use, the foreground client opens the system lock screen automatically. A background client waits until you switch back. Close the viewer to keep waiting and choose **查看锁屏** to reopen it.
 
 Verify the remote system prompt, account and keyboard layout before clicking **启用键盘**. Check that a test character appears as a dot and Delete removes it. Stop if there is no feedback. Return submits, Esc stops forwarding, and switching away also disables the keyboard. Manual input is never enrolled.
 
@@ -68,7 +76,7 @@ MacWeave uses its existing SSH connection without Apple Screen Sharing. macOS ma
 - Click a window to focus it. Input waits for matching focus on the host. Move by dragging an empty part of the title bar and resize from the bottom-right corner.
 - Use the remote app menus or its red, yellow and green controls. **远程窗口** lists remote windows and restores minimized ones. **Control-Command-F** requests full screen. Switch local Spaces as usual.
 - Enable ABC and Simplified Pinyin on both Macs. Update both apps to see the host's compact horizontal Pinyin candidate strip next to the editing window. Use a number key to select a word, or click a candidate and press Space to confirm. Escape cancels composition. Expanded panels and third-party input methods may be unavailable.
-- **Command-comma** opens connection status. **断开连接** disconnects. **Command-Q** quits the client and leaves the host apps running.
+- **Command-comma** opens settings. Choose **连接状态…** for connection status. **断开连接** disconnects. **Command-Q** quits the client and leaves the host apps running.
 
 The foreground window gets one hardware HEVC stream targeting 60 fps, up to a 5K pixel budget. Background windows receive periodic JPEG previews. The client reports frames submitted to the display layer. This measurement cannot establish the physical refresh rate or input latency.
 

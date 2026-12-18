@@ -26,6 +26,19 @@ void MWTransferStop(void) {
     [current stop];
     current = nil;
 }
+BOOL MWTransferBusy(void) { return current.token != nil; }
+NSUInteger MWTransferAvailable(void) {
+    return current.token ? 0 : current.available;
+}
+NSUInteger MWTransferEnabled(void) {
+    return current.enabled;
+}
+void MWToggleTransfer(NSUInteger kind) {
+    if ((kind == MWTransferText || kind == MWTransferFiles) && (MWTransferAvailable() & kind) && !isLocked()) {
+        current.enabled ^= kind;
+        updateMenus();
+    }
+}
 void MWTransferMenu(NSMenu *menu) {
     [current menu:menu];
 }
@@ -128,10 +141,8 @@ BOOL MWTransferDrop(NSWindow *window, NSURL *url) {
     }];
 }
 - (void)toggle:(NSMenuItem *)item {
-    if (!_token && (_available & item.tag)) {
-        _enabled ^= item.tag;
-        updateMenus();
-    }
+    if (current == self)
+        MWToggleTransfer(item.tag);
 }
 - (void)text:(NSMenuItem *)item {
     if (![self begin:MWTransferText window:NSApp.keyWindow])

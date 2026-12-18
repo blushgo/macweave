@@ -2,6 +2,9 @@
 #import "Candidates.h"
 #import "Language.h"
 #import "ConnectionPanel.h"
+#import "SettingsWindow.h"
+#import "Preferences.h"
+#import "Transfer.h"
 #import "DesktopView.h"
 #import "Dock.h"
 #import "TransferUI.h"
@@ -31,6 +34,9 @@ static double resumeDeadline;
 static NSString *state, *applied, *delivery, *note;
 static __weak Twin *armed;
 static MWConnectionPanel *status;
+static MWSettingsWindow *preferences;
+static NSDictionary *hostPermissions;
+static BOOL hostSupportsVideo, returnToDesktop;
 static MWEndpoint *endpoint;
 static id controller;
 static unsigned laneEpoch;
@@ -51,7 +57,7 @@ void afterTransition(Twin *changed) {
     later(.62, ^{
         Twin *target = twins[front];
         if (!connected || !NSApp.active || !target.ready || target.changing || target.miniaturized ||
-            status.keyWindow || desktopLive() || !changed.row || lastRequest != mark || menuDepth)
+            status.keyWindow || preferences.keyWindow || desktopLive() || !changed.row || lastRequest != mark || menuDepth)
             return;
         if ([target.row[@"parent"] unsignedIntValue] && !target.parentWindow)
             return;
@@ -103,7 +109,7 @@ static void transmit(Twin *w, NSString *op, NSDictionary *data) {
     [linkSession post:m];
 }
 static void syncLanguage(Twin *w) {
-    if (!authorized(w) || w != armed)
+    if (MWPreference(MWKeepLanguage) || !authorized(w) || w != armed)
         return;
     NSString *s = language();
     if (![s isEqual:@"-"] && ![applied isEqual:s]) {
@@ -315,6 +321,24 @@ static void populate(NSMenu *m, NSArray *rows, Twin *w, NSArray *path, NSArray *
         }
     }
 }
+static void refreshPreferences(void) {
+    if (!preferences)
+        return;
+    NSMutableDictionary *model = [@{
+        @"peer":endpoint ? [NSString stringWithFormat:@"%@@%@", endpoint.user, endpoint.address] : @"尚未配置",
+        @"state":state ?: @"未连接", @"connected":@(connected), @"waiting":@(waiting),
+        @"verified":@(connected || remoteLocked), @"canEnroll":@(unlockAccountMatches && linkSession.unlockBinding.length == 44),
+        @"enrolled":@(autoUnlock.enrolled), @"unlock":@(autoUnlock.enabled),
+        @"sync":@(syncWindows), @"dock":@(MWDockEnabled()), @"fullscreen":@(!MWPreference(MWDesktopWindowed)),
+        @"launch":@(!MWPreference(MWManualLaunch)), @"commands":@(!MWPreference(MWKeepShortcuts)),
+        @"language":@(!MWPreference(MWKeepLanguage)), @"reverse":@(MWPreference(MWReverseScroll)),
+        @"profile":MWPreferredVideo(), @"videoSettings":@(hostSupportsVideo),
+        @"available":@(MWTransferAvailable()), @"enabled":@(MWTransferEnabled()), @"busy":@(MWTransferBusy())
+    } mutableCopy];
+    if (hostPermissions)
+        [model addEntriesFromDictionary:hostPermissions];
+    [preferences refresh:model];
+}
 static void menus(void) {
     if (menuDepth > 0)
         return;
@@ -322,7 +346,8 @@ static void menus(void) {
     NSMenu *bar = [[NSMenu alloc] initWithTitle:@"MacWeave"];
     bar.autoenablesItems = NO;
     NSMenu *app = sub(bar, @"MacWeave");
-    add(app, @"连接状态…", @selector(status:), @",");
+    add(app, @"设置…", @selector(showSettings:), @",");
+    add(app, @"连接状态…", @selector(status:), @"");
     add(app, @"连接设置…", @selector(settings:), @"").enabled = !connected && !waiting;
     NSString *label = autoUnlock.enrolled && !autoUnlock.enabled ? @"连接时自动解锁（已暂停）…" : @"连接时自动解锁…";
     add(app, label, @selector(editUnlock:), @"").state =
@@ -372,6 +397,8 @@ static void menus(void) {
     if (connected)
         MWTransferMenu(sub(bar, @"传送"));
     NSApp.mainMenu = bar;
+    if (preferences.visible)
+        refreshPreferences();
 }
 static void stopViewing(void) {
     MWTransferStop();
@@ -406,6 +433,7 @@ static void awaitUnlock(NSDictionary *packet, BOOL initial) {
     [linkSession pauseInput];
     stopViewing();
     // Do not wake the remote display or take focus behind another application.
+    [preferences orderOut:nil];
     if (NSApp.active && presentLogin()) {
         if (initial && unlockAccountMatches && [autoUnlock matches:linkSession.unlockBinding])
             [loginWindow prepareAutoUnlock:autoUnlock];
@@ -418,6 +446,8 @@ static void awaitUnlock(NSDictionary *packet, BOOL initial) {
         [status orderFront:nil];
 }
 static void disconnect(void) {
+    hostPermissions = nil;
+    hostSupportsVideo = returnToDesktop = NO;
     loginWindow.delegate = nil;
     [loginWindow close];
     loginWindow = nil;
@@ -476,9 +506,10 @@ static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
            [path isEqual:@"/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder"];
 }
 static void launchConnection(BOOL direct) {
-    if (!direct && autoUnlock.enabled) {
+    if (MWPreference(MWManualLaunch) || (!direct && autoUnlock.enabled)) {
         state = @"等待主动连接";
-        note = @"点「连接远程 Mac」后，才会在需要时使用钥匙串自动解锁。";
+        note = autoUnlock.enabled ? @"点「连接远程 Mac」后，才会在需要时使用钥匙串自动解锁。"
+                                  : @"点「连接远程 Mac」开始连接。";
         displayStatus();
         return;
     }
@@ -588,7 +619,7 @@ static void hintVisibleWindow(void) {
 // Opening AppKit windows on an adjacent Space during a fullscreen transition
 // can bring the desktop forward. Let the initial window set settle first.
 static void position(void) {
-    if (!connected || !NSApp.active || applying || menuDepth)
+    if (!connected || !NSApp.active || applying || menuDepth || preferences.keyWindow || NSApp.modalWindow)
         return;
     syncChildWindows(twins);
     Twin *w = twins[front];
@@ -657,7 +688,52 @@ static void position(void) {
     [desktopWindow() performClose:nil];
 }
 - (void)status:(id)sender {
+    returnToDesktop = NO;
+    [preferences orderOut:nil];
     showStatus();
+}
+- (void)showSettings:(id)sender {
+    if (shuttingDown || isLocked())
+        return;
+    releaseKeys();
+    if (!preferences) {
+        preferences = [[MWSettingsWindow alloc] initWithTarget:self];
+        preferences.delegate = self;
+    }
+    refreshPreferences();
+    if (!preferences.visible)
+        [preferences center];
+    [preferences makeKeyAndOrderFront:nil];
+}
+- (void)changeSetting:(NSControl *)control {
+    if (!preferences.keyWindow || shuttingDown || isLocked())
+        return;
+    if (control.tag >= MWResolution && control.tag <= MWResetVideo) {
+        NSMutableDictionary *profile = [MWPreferredVideo() mutableCopy];
+        if (control.tag == MWResetVideo)
+            profile = [MWDefaultVideoProfile() mutableCopy];
+        else {
+            NSString *key = @[@"edge", @"fps", @"quality"][control.tag - MWResolution];
+            profile[key] = [(NSPopUpButton *)control selectedItem].representedObject;
+        }
+        if (!MWValidVideoProfile(profile))
+            return;
+        MWSetPreferredVideo(profile);
+        if (connected && hostSupportsVideo)
+            [linkSession post:@{@"op":@"videoProfile", @"profile":profile}];
+    } else if (control.tag == MWClipboard || control.tag == MWFile) {
+        MWToggleTransfer(control.tag == MWClipboard ? MWTransferText : MWTransferFiles);
+    } else {
+        BOOL on = [(NSSwitch *)control state] == NSControlStateValueOn;
+        switch (control.tag) {
+            case MWLaunch: MWSetPreference(MWManualLaunch, !on); break;
+            case MWDesktopFull: MWSetPreference(MWDesktopWindowed, !on); break;
+            case MWInputSource: MWSetPreference(MWKeepLanguage, !on); applied = nil; break;
+            case MWCommandKeys: MWSetPreference(MWKeepShortcuts, !on); break;
+            case MWScroll: MWSetPreference(MWReverseScroll, on); break;
+        }
+    }
+    refreshPreferences();
 }
 - (void)hideApp:(id)sender {
     [NSApp hide:nil];
@@ -680,6 +756,7 @@ static void position(void) {
     if (!updated)
         return;
     endpoint = updated;
+    [preferences close];
     tries = 0;
     start(YES);
 }
@@ -687,6 +764,17 @@ static void position(void) {
     presentLogin();
 }
 - (void)windowWillClose:(NSNotification *)notification {
+    if (preferences && notification.object == preferences) {
+        BOOL reveal = returnToDesktop && connected && !syncWindows;
+        returnToDesktop = NO;
+        if (reveal && !shuttingDown && !isLocked()) {
+            if (desktopTitle())
+                showDesktop();
+            else
+                showStatus();
+        }
+        return;
+    }
     // Keep the dismissed viewer until disconnect. Activating the app alone
     // must not re-open a login window the user deliberately closed.
     if (notification.object != loginWindow || !remoteLocked || shuttingDown || isLocked())
@@ -766,14 +854,18 @@ static void position(void) {
         if (hostSupportsSync)
             [linkSession post:@{@"op":@"syncWindows", @"enabled":@(syncWindows)}];
         if (!syncWindows) {
-            if (desktopTitle()) {
+            if (preferences.keyWindow) {
+                returnToDesktop = YES;
+            } else if (desktopTitle()) {
                 [status orderOut:nil];
                 showDesktop();
             } else {
                 showStatus();
             }
-        } else if (!desktopWindow()) {
-            started = NO;
+        } else {
+            returnToDesktop = NO;
+            if (!desktopWindow())
+                started = NO;
         }
     }
     updateMenus();
@@ -846,6 +938,7 @@ static void position(void) {
     launchConnection(direct);
     repeat(.1, ^{
         if ((waiting || connected || nextTry > 0) && isLocked()) {
+            [preferences orderOut:nil];
             disconnect();
             paused = YES;
             state = @"本机锁屏后已断开";
@@ -933,6 +1026,10 @@ static void position(void) {
 }
 - (void)receive:(NSDictionary *)m {
     NSString *event = m[@"event"];
+    if ([event isEqual:@"hostStopped"]) {
+        fail(@"远程 Mac 已断开连接", NO);
+        return;
+    }
     if (remoteLocked) {
         [loginWindow receiveLogin:m];
         if ([event isEqual:@"pong"])
@@ -965,6 +1062,11 @@ static void position(void) {
                                           : @"请在远端检查录屏和辅助功能授权", NO);
             return;
         }
+        hostSupportsVideo = [m[@"videoSettings"] isEqual:@YES];
+        hostPermissions = hostSupportsVideo ? @{
+            @"desktop":@([m[@"shareDesktop"] isEqual:@YES]), @"login":@([m[@"loginVideo"] isEqual:@YES]),
+            @"audio":@([m[@"allowAudio"] isEqual:@YES])
+        } : nil;
         unlockAccountMatches = [endpoint.user isEqual:m[@"unlockAccount"]];
         BOOL handoff = [resumeBinding isEqual:linkSession.unlockBinding] && unlockAccountMatches &&
                        now() < resumeDeadline && NSApp.active && !isLocked();

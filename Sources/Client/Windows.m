@@ -1,4 +1,5 @@
 #import "VideoSurface.h"
+#import "Preferences.h"
 #import "Windows.h"
 #import "Desktop.h"
 #import "DesktopView.h"
@@ -60,6 +61,10 @@ static void pointer(Twin *w, NSEvent *e, NSString *t) {
     }
     CGFloat y = e.type == NSEventTypeScrollWheel ? e.scrollingDeltaY : 0,
             x = e.type == NSEventTypeScrollWheel ? e.scrollingDeltaX : 0;
+    if (e.type == NSEventTypeScrollWheel && MWPreference(MWReverseScroll)) {
+        x = -x;
+        y = -y;
+    }
     if (e.type == NSEventTypeScrollWheel && !e.hasPreciseScrollingDeltas) {
         x *= 12;
         y *= 12;
@@ -511,7 +516,8 @@ void installKeys(void) {
                                                   return nil;
                                               }
                                               if ((mods & NSEventModifierFlagCommand) &&
-                                                  (e.keyCode == 12 || e.keyCode == 4 || e.keyCode == 43))
+                                                  (e.keyCode == 12 || e.keyCode == 4 || e.keyCode == 43 ||
+                                                   MWPreference(MWKeepShortcuts)))
                                                   return e;
                                               if (!authorized(w)) {
                                                   if (down && !e.isARepeat)
