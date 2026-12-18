@@ -35,6 +35,15 @@ Twin *keyTwin(void) {
     return nil;
 }
 @end
+// The notice sits above both stills and the video surface. Leave focus and
+// hit testing with the canvas, including in a native full-screen Space.
+@interface MWInputNotice : NSView
+@end
+@implementation MWInputNotice
+- (NSView *)hitTest:(NSPoint)p {
+    return nil;
+}
+@end
 @interface Canvas : NSImageView
 @property NSRect original;
 @property NSPoint anchor;
@@ -217,7 +226,52 @@ static void pointer(Twin *w, NSEvent *e, NSString *t) {
 }
 @end
 static __weak Twin *transitioning;
-@implementation Twin
+@implementation Twin {
+    MWInputNotice *inputNotice;
+}
+- (void)updateInputNotice {
+    if (!self.session.keyboardPaused || (!self.desktop && !self.keyWindow)) {
+        if (!inputNotice)
+            return;
+        self.contentView.accessibilityLabel = nil;
+        [inputNotice removeFromSuperview];
+        inputNotice = nil;
+        return;
+    }
+    if (inputNotice)
+        return;
+    NSView *root = self.contentView;
+    inputNotice = [MWInputNotice new];
+    inputNotice.translatesAutoresizingMaskIntoConstraints = NO;
+    inputNotice.wantsLayer = YES;
+    inputNotice.layer.backgroundColor = [NSColor colorWithWhite:.10 alpha:.92].CGColor;
+    inputNotice.layer.cornerRadius = 14;
+    NSImageView *lock = [NSImageView imageViewWithImage:
+        [NSImage imageWithSystemSymbolName:@"lock.fill" accessibilityDescription:nil]];
+    lock.contentTintColor = NSColor.systemYellowColor;
+    NSTextField *label = [NSTextField labelWithString:@"远端安全输入 · 键盘已暂停"];
+    root.accessibilityLabel = label.stringValue;
+    label.textColor = NSColor.whiteColor;
+    label.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    label.lineBreakMode = NSLineBreakByTruncatingTail;
+    label.maximumNumberOfLines = 1;
+    label.translatesAutoresizingMaskIntoConstraints = lock.translatesAutoresizingMaskIntoConstraints = NO;
+    [inputNotice addSubview:lock];
+    [inputNotice addSubview:label];
+    [root addSubview:inputNotice];
+    [NSLayoutConstraint activateConstraints:@[
+        [inputNotice.centerXAnchor constraintEqualToAnchor:root.centerXAnchor],
+        [inputNotice.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-12],
+        [inputNotice.widthAnchor constraintLessThanOrEqualToAnchor:root.widthAnchor constant:-12],
+        [inputNotice.heightAnchor constraintEqualToConstant:28],
+        [lock.leadingAnchor constraintEqualToAnchor:inputNotice.leadingAnchor constant:11],
+        [lock.centerYAnchor constraintEqualToAnchor:inputNotice.centerYAnchor],
+        [lock.widthAnchor constraintEqualToConstant:13],
+        [label.leadingAnchor constraintEqualToAnchor:lock.trailingAnchor constant:5],
+        [label.centerYAnchor constraintEqualToAnchor:inputNotice.centerYAnchor],
+        [label.trailingAnchor constraintEqualToAnchor:inputNotice.trailingAnchor constant:-11]
+    ]];
+}
 - (BOOL)desktop {
     return [_row[@"id"] isEqual:@(MWDesktopID)];
 }
@@ -262,6 +316,7 @@ static __weak Twin *transitioning;
 }
 - (void)windowDidBecomeKey:(NSNotification *)n {
     [self.session activateSession];
+    [self updateInputNotice];
     [self.session updateVisibility];
     if (self.desktop) {
         updateMenus();
@@ -276,6 +331,7 @@ static __weak Twin *transitioning;
     updateMenus();
 }
 - (void)windowDidResignKey:(NSNotification *)n {
+    [self updateInputNotice];
     self.dragging = NO;
     [self.session releaseKeys];
     [self.session updateVisibility];
@@ -345,6 +401,7 @@ static __weak Twin *transitioning;
 }
 - (void)applyRow:(NSDictionary *)row {
     _row = row;
+    [self updateInputNotice];
     if (self.desktop) {
         _seen = now();
         self.title = row[@"title"];
@@ -421,7 +478,7 @@ static __weak Twin *transitioning;
         _surface = [[Surface alloc] initWithFrame:root.bounds];
         _surface.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         _player = MWAttachPlayer(_surface, self.desktop);
-        [root addSubview:_surface];
+        [root addSubview:_surface positioned:NSWindowBelow relativeTo:inputNotice];
     }
     if (_surface.hidden || [(Canvas *)root image]) {
         _surface.hidden = NO;

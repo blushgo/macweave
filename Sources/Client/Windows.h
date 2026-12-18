@@ -25,6 +25,7 @@ static inline MWWindowShape MWMirrorShape(NSDictionary *row, BOOL localFullScree
 - (void)activateSession;
 - (void)updateVisibility;
 - (BOOL)isSelected;
+- (BOOL)keyboardPaused;
 - (BOOL)preference:(NSString *)key;
 - (NSString *)displayName;
 - (MWDesktopView *)desktopView;
@@ -47,6 +48,7 @@ static inline MWWindowShape MWMirrorShape(NSDictionary *row, BOOL localFullScree
 @property unsigned birth, epoch;
 @property(strong) AVSampleBufferDisplayLayer *player;
 @property(strong) NSView *surface;
+- (void)updateInputNotice;
 - (void)applyRow:(NSDictionary *)row;
 - (void)alignFullscreen;
 - (void)presentSample:(CMSampleBufferRef)s;

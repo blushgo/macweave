@@ -27,6 +27,9 @@ echo "OK: lock screen opt-in, desktop-only transport, permission loss and queue 
 xcrun clang "${flags[@]}" "${libs[@]}" -framework Carbon -framework ApplicationServices \
   -framework ScreenCaptureKit Tests/LoginDisplayTests.m -o build/LoginDisplayTests
 build/LoginDisplayTests
+xcrun clang "${flags[@]}" "${libs[@]}" -framework Carbon -framework ApplicationServices -framework ScreenCaptureKit \
+  Tests/SecurePointerTests.m -o build/SecurePointerTests
+build/SecurePointerTests
 registry=(Sources/Client/Devices.m Sources/Client/Endpoint.m Sources/Client/AutoUnlock.m)
 xcrun clang "${flags[@]}" "${libs[@]}" -framework Security Tests/DeviceTests.m "${registry[@]}" -o build/DeviceTests
 build/DeviceTests

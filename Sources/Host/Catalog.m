@@ -74,7 +74,7 @@ static NSDictionary *catalog(SCShareableContent *c, BOOL mirrors) {
     for (NSRunningApplication *a in owners.allValues) {
         pid_t p = a.processIdentifier;
         id app = appRef(p);
-        if (current == p && !IsSecureEventInputEnabled())
+        if (current == p && (mirrors || !IsSecureEventInputEnabled()))
             focus = wid(focusedWindow(app, p));
         collectAXWindows(p, a.hidden, app, map, ids, refs, parents, kinds);
     }
@@ -207,7 +207,17 @@ static void update(NSDictionary *result) {
     errors = 0;
     windows = result[@"windows"];
     refs = result[@"refs"];
+    BOOL secure = IsSecureEventInputEnabled();
     NSNumber *f = result[@"front"];
+    if (secure) {
+        previous = nil;
+        lastMenu = 0;
+        releaseHeldKeys();
+        stopCandidates();
+        // A live mirror still needs a video target, never a keyboard grant.
+        if (!syncing || ![av(refs[f], @"AXSubrole") isEqual:@"AXStandardWindow"])
+            f = @0;
+    }
     NSArray *rows = result[@"rows"];
     NSMutableDictionary *indexed = [NSMutableDictionary dictionary];
     NSMutableArray *keys = [NSMutableArray array];
@@ -256,14 +266,15 @@ static void update(NSDictionary *result) {
         @"seq" : @(++sequence),
         @"syncWindows" : @(syncingWindows()),
         @"rows" : syncing ? rows : @[],
-        @"focusPID" : indexed[currentID][@"pid"] ?: @0,
+        @"secureInput" : @(secure),
+        @"focusPID" : secure ? @0 : (indexed[currentID][@"pid"] ?: @0),
         @"front" : currentID,
         @"video" : stats,
         @"desktop" : desktop.info,
         @"extra" : @(extraDisplays())
     });
     pid_t p = [indexed[currentID][@"pid"] intValue];
-    if (!background && syncing && p > 1 && !reading && now() - lastMenu > 1) {
+    if (!secure && !background && syncing && p > 1 && !reading && now() - lastMenu > 1) {
         lastMenu = now();
         reading = YES;
         NSNumber *who = currentID;
@@ -271,7 +282,7 @@ static void update(NSDictionary *result) {
             NSArray *tree = menuTreeFor(p);
             dispatch_async(dispatch_get_main_queue(), ^{
                 reading = NO;
-                if (!lane || !syncing || isLocked() || ![currentID isEqual:who] || [previous isEqual:tree])
+                if (!lane || !syncing || isLocked() || IsSecureEventInputEnabled() || ![currentID isEqual:who] || [previous isEqual:tree])
                     return;
                 previous = tree;
                 notifyClient(@{@"event" : @"menus", @"id" : who, @"pid" : @(p), @"items" : tree});
@@ -481,7 +492,7 @@ void request(NSDictionary *d) {
         } else if (!refs[k] && [r[@"otherSpace"] boolValue] && [t isEqual:@"activate"]) {
             NSRunningApplication *app =
                 [NSRunningApplication runningApplicationWithProcessIdentifier:[r[@"pid"] intValue]];
-            if (eligible(app) && !isLocked()) {
+            if (eligible(app) && !isLocked() && !IsSecureEventInputEnabled()) {
                 releaseInput();
                 [app activateWithOptions:NSApplicationActivateIgnoringOtherApps];
                 // Activation alone never authorizes input. Require the exact AX id on the next scan.

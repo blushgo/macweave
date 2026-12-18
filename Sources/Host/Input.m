@@ -2,6 +2,8 @@
 #import "Access.h"
 #import "Language.h"
 #import "Candidates.h"
+#import "SecurePointer.h"
+static MWPointerTarget guarded;
 static pid_t pointerOwner;
 static unsigned pointerWindow;
 static CGPoint lastPoint;
@@ -9,7 +11,7 @@ static int pressed = -1;
 static NSString *priorLanguage;
 static NSString *appliedLanguage;
 static NSMutableDictionary<NSNumber *, NSNumber *> *held;
-static void mouse(pid_t owner, CGPoint g, int b, CGEventType type, NSDictionary *d) {
+static void mouse(pid_t owner, CGPoint g, int b, CGEventType type, NSDictionary *d, BOOL verified) {
     CGEventRef e = CGEventCreateMouseEvent(NULL, type, g, b);
     if (!e)
         return;
@@ -17,13 +19,19 @@ static void mouse(pid_t owner, CGPoint g, int b, CGEventType type, NSDictionary 
     CGEventSetIntegerValueField(e, kCGMouseEventClickState, MAX(1, MIN(3, [d[@"clicks"] intValue])));
     // NSButton tracking requires WindowServer mouse routing. Input reaching
     // this path has passed a process, focused window and AX hit test.
-    if ((!owner || pointerWindow == MWDesktopID || owner == active()) && !isLocked())
+    if (isLocked() || (!verified && IsSecureEventInputEnabled())) {
+        CFRelease(e);
+        return;
+    }
+    if (!owner || pointerWindow == MWDesktopID || owner == active())
         CGEventPost(kCGHIDEventTap, e);
     else if (owner && (type == kCGEventLeftMouseUp || type == kCGEventRightMouseUp))
         CGEventPostToPid(owner, e);
     CFRelease(e);
 }
 static void key(pid_t p, int code, BOOL down, uint64_t flags, BOOL repeatKey) {
+    if (isLocked() || (down && IsSecureEventInputEnabled()))
+        return;
     CGEventRef e = CGEventCreateKeyboardEvent(NULL, code, down);
     if (!e)
         return;
@@ -40,15 +48,35 @@ void releaseHeldKeys(void) {
     }
     [held removeAllObjects];
 }
+// A lost target must not receive a release at the new pointer location.
+// End tracking on the original process only, outside its clickable area.
+void cancelPointer(void) {
+    if (pressed >= 0 && pointerOwner > 1 && !isLocked() && AXIsProcessTrusted() &&
+        CGPreflightScreenCaptureAccess()) {
+        CGEventType type = pressed ? kCGEventRightMouseUp : kCGEventLeftMouseUp;
+        CGEventRef e = CGEventCreateMouseEvent(NULL, type, CGPointMake(-100000, -100000), pressed);
+        if (e) {
+            CGEventSetFlags(e, 0);
+            CGEventSetIntegerValueField(e, kCGMouseEventClickState, 0);
+            CGEventPostToPid(pointerOwner, e);
+            CFRelease(e);
+        }
+    }
+    guarded = (MWPointerTarget){0};
+    pressed = -1;
+    pointerOwner = pointerWindow = 0;
+}
 void releaseInput(void) {
     stopCandidates();
-    if (pressed >= 0 && pointerOwner > 0)
-        mouse(pointerOwner, lastPoint, pressed, pressed ? kCGEventRightMouseUp : kCGEventLeftMouseUp, @{});
+    if (guarded.window || IsSecureEventInputEnabled())
+        cancelPointer();
+    else if (pressed >= 0 && pointerOwner > 0)
+        mouse(pointerOwner, lastPoint, pressed, pressed ? kCGEventRightMouseUp : kCGEventLeftMouseUp, @{}, NO);
     pressed = -1;
     pointerOwner = 0;
     pointerWindow = 0;
     releaseHeldKeys();
-    if (priorLanguage && [language() isEqual:appliedLanguage] && !isLocked())
+    if (priorLanguage && !IsSecureEventInputEnabled() && [language() isEqual:appliedLanguage] && !isLocked())
         selectLang(priorLanguage);
     priorLanguage = nil;
     appliedLanguage = nil;
@@ -65,6 +93,70 @@ static BOOL sameHit(pid_t p, unsigned i, CGPoint g) {
     unsigned hit = wid(e);
     return p == actual && (hit ? hit : wid(av(e, @"AXWindow"))) == i;
 }
+// Only this route is available to a pointer during secure input. A
+// gesture stays bound to its original owner even if secure input ends.
+static BOOL checkedPointer(NSDictionary *d, CGRect bounds, MWPointerTarget mirror) {
+    NSString *op = d[@"op"];
+    if (!MWPointerOperation(op))
+        return NO;
+    BOOL up = [op isEqual:@"up"], drag = [op isEqual:@"drag"], down = [op isEqual:@"down"];
+    int b = [d[@"button"] intValue] ? 1 : 0;
+    if (down && guarded.window && pointerWindow == (mirror.window ?: MWDesktopID))
+        cancelPointer();
+    if (up || drag) {
+        if (pressed != b || pointerWindow != (mirror.window ?: MWDesktopID))
+            return NO;
+    } else if (pressed >= 0)
+        return NO;
+    CGPoint point;
+    MWPointerTarget hit = {0};
+    if (MWScreenPoint(d, bounds, &point) && AXIsProcessTrusted() && CGPreflightScreenCaptureAccess() &&
+        !isLocked() && !([d[@"flags"] unsignedLongLongValue] &
+                         (kCGEventFlagMaskCommand | kCGEventFlagMaskControl | kCGEventFlagMaskAlternate |
+                          kCGEventFlagMaskShift | kCGEventFlagMaskSecondaryFn)))
+        hit = MWVerifiedPointerTarget(point, mirror.window != 0);
+    if (!hit.window || (mirror.window && !MWSamePointerTarget(hit, mirror)) ||
+        ((up || drag) && !MWSamePointerTarget(hit, guarded))) {
+        if (up || drag)
+            cancelPointer();
+        return NO;
+    }
+    if ([op isEqual:@"scroll"]) {
+        CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2,
+                                                     [d[@"dy"] intValue], [d[@"dx"] intValue]);
+        if (!e)
+            return NO;
+        CGEventSetLocation(e, point);
+        CGEventSetFlags(e, 0);
+        if (!isLocked())
+            CGEventPost(kCGHIDEventTap, e);
+        CFRelease(e);
+        return YES;
+    }
+    if (down) {
+        mouse(mirror.pid, point, b, kCGEventMouseMoved, @{}, YES);
+        // Hover can open a different surface at the same coordinate.
+        if (!MWSamePointerTarget(hit, MWVerifiedPointerTarget(point, mirror.window != 0)) ||
+            !AXIsProcessTrusted() || !CGPreflightScreenCaptureAccess() || isLocked())
+            return NO;
+        guarded = hit;
+        pointerOwner = hit.pid;
+        pointerWindow = mirror.window ?: MWDesktopID;
+        pressed = b;
+    }
+    lastPoint = point;
+    CGEventType type = down ? (b ? kCGEventRightMouseDown : kCGEventLeftMouseDown)
+                       : up ? (b ? kCGEventRightMouseUp : kCGEventLeftMouseUp)
+                       : drag ? (b ? kCGEventRightMouseDragged : kCGEventLeftMouseDragged)
+                              : kCGEventMouseMoved;
+    mouse(mirror.pid, point, b, type, @{@"clicks":d[@"clicks"] ?: @1}, YES);
+    if (up) {
+        guarded = (MWPointerTarget){0};
+        pressed = -1;
+        pointerOwner = pointerWindow = 0;
+    }
+    return YES;
+}
 static NSString *input(NSDictionary *d, id w, pid_t p, unsigned i) {
     NSString *t = d[@"op"];
     if ([t isEqual:@"lang"]) {
@@ -75,7 +167,7 @@ static NSString *input(NSDictionary *d, id w, pid_t p, unsigned i) {
             stopCandidates();
         if (!priorLanguage)
             priorLanguage = language();
-        if (selectLang(lang)) {
+        if (!IsSecureEventInputEnabled() && selectLang(lang)) {
             appliedLanguage = lang;
             return @"ok";
         }
@@ -133,7 +225,7 @@ static NSString *input(NSDictionary *d, id w, pid_t p, unsigned i) {
             return @"busy";
         if (!sameHit(p, i, g) || !targetFocused(p, i))
             return @"occluded";
-        mouse(p, g, b, kCGEventMouseMoved, d);
+        mouse(p, g, b, kCGEventMouseMoved, d, NO);
         if (!targetFocused(p, i) || !sameHit(p, i, g))
             return @"changed";
         pointerOwner = p;
@@ -149,15 +241,23 @@ static NSString *input(NSDictionary *d, id w, pid_t p, unsigned i) {
                        : down ? (b ? kCGEventRightMouseDown : kCGEventLeftMouseDown)
                        : up   ? (b ? kCGEventRightMouseUp : kCGEventLeftMouseUp)
                               : (b ? kCGEventRightMouseDragged : kCGEventLeftMouseDragged);
-    mouse(p, g, b, type, d);
+    mouse(p, g, b, type, d, NO);
     return @"ok";
 }
 NSString *operate(NSDictionary *d, id w) {
     NSString *t = d[@"op"];
     pid_t p = [d[@"pid"] intValue];
     unsigned i = [d[@"id"] unsignedIntValue];
-    if (!i || !axOwned(w, p) || wid(w) != i || isLocked() || !AXIsProcessTrusted() || IsSecureEventInputEnabled())
+    if (!i || !axOwned(w, p) || wid(w) != i || isLocked() || !AXIsProcessTrusted()) {
+        if (i && pointerWindow == i && pointerOwner == p && MWPointerOperation(t))
+            cancelPointer();
         return @"missing";
+    }
+    if (IsSecureEventInputEnabled() || (guarded.window && MWPointerOperation(t))) {
+        if (!MWPointerOperation(t))
+            return @"missing";
+        return checkedPointer(d, box(w), (MWPointerTarget){p, i}) ? @"ok" : @"occluded";
+    }
     if ([t isEqual:@"activate"] || [t isEqual:@"restore"]) {
         if ([t isEqual:@"restore"] && [av(w, @"AXMinimized") boolValue])
             setAX(w, @"AXMinimized", @NO);
@@ -239,6 +339,10 @@ static pid_t desktopHit(CGPoint point) {
 // Desktop mouse events use WindowServer routing. The catalog has already
 // verified the live desktop token, main display and session permissions.
 void desktopPointer(NSDictionary *event, CGRect bounds) {
+    if (IsSecureEventInputEnabled() || guarded.window) {
+        checkedPointer(event, bounds, (MWPointerTarget){0});
+        return;
+    }
     CGPoint g;
     if (!MWScreenPoint(event, bounds, &g) || isLocked())
         return;
@@ -252,11 +356,11 @@ void desktopPointer(NSDictionary *event, CGRect bounds) {
         if (pressed >= 0)
             return;
         if ([op isEqual:@"move"]) {
-            mouse(0, g, 0, kCGEventMouseMoved, event);
+            mouse(0, g, 0, kCGEventMouseMoved, event, NO);
             return;
         }
         pid_t hit = desktopHit(g);
-        if (!hit)
+        if (!hit || IsSecureEventInputEnabled())
             return;
         if ([op isEqual:@"scroll"]) {
             CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, [event[@"dy"] intValue],
@@ -264,7 +368,7 @@ void desktopPointer(NSDictionary *event, CGRect bounds) {
             if (e) {
                 CGEventSetLocation(e, g);
                 CGEventSetFlags(e, [event[@"flags"] unsignedLongLongValue]);
-                if (!isLocked())
+                if (!isLocked() && !IsSecureEventInputEnabled())
                     CGEventPost(kCGHIDEventTap, e);
                 CFRelease(e);
             }
@@ -272,7 +376,9 @@ void desktopPointer(NSDictionary *event, CGRect bounds) {
         }
         if (!down)
             return;
-        mouse(0, g, 0, kCGEventMouseMoved, event);
+        mouse(0, g, 0, kCGEventMouseMoved, event, NO);
+        if (IsSecureEventInputEnabled() || isLocked())
+            return;
         pointerOwner = hit;
         pointerWindow = MWDesktopID;
         pressed = b;
@@ -283,7 +389,7 @@ void desktopPointer(NSDictionary *event, CGRect bounds) {
     CGEventType type = down ? (b ? kCGEventRightMouseDown : kCGEventLeftMouseDown)
                        : up ? (b ? kCGEventRightMouseUp : kCGEventLeftMouseUp)
                             : (b ? kCGEventRightMouseDragged : kCGEventLeftMouseDragged);
-    mouse(0, g, b, type, event);
+    mouse(0, g, b, type, event, NO);
     if (up) {
         pointerWindow = 0;
         pointerOwner = 0;

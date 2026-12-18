@@ -28,6 +28,8 @@
 
 「共享主屏桌面和程序坞」默认关闭。开启后，有权登录该 SSH 用户的客户端可以看到和操作当前主屏，包括桌面文件、可见的通知、Dock 和菜单栏。独立窗口的筛选与菜单隐藏规则无法遮住整屏中的这些内容。桌面失焦时仍会低频传输预览。要停止整屏共享，请关闭桌面窗口。要对后续连接关闭此功能，请在发送端取消勾选并点「完成」，然后断开当前会话。此偏好由登录用户控制，无法限制已有此账号 shell 权限的人。
 
+在已解锁的桌面会话中，系统安全输入会暂停远程按键和输入法切换。Host 只允许不带快捷键修饰的鼠标操作，并核对普通窗口、进程和实际命中的控件。拒绝文本框、受保护控件、菜单、浮层以及无法确认的目标。自绘控件的识别依赖应用提供的辅助功能信息。此限制不遮盖视频，也不会关闭系统安全输入。锁屏登录使用独立的授权流程。
+
 客户端的「同步远程窗口」是显示偏好。两端更新后，关闭它会停发独立窗口画面和菜单，桌面输入仍需核对焦点窗口和进程标识。已共享的主屏画面仍可能包含应用、通知和系统弹窗。要限制可见范围，请在 Host 调整共享授权。
 
 ## 数据范围
@@ -49,6 +51,8 @@ Host 中的排除列表按完整 Bundle ID 匹配，忽略大小写。非空时�
 ## Sharing the desktop
 
 Sharing the primary display is opt-in. When enabled, the connected viewer can see and operate the current desktop, Dock, menu bar, notifications and content omitted by individual window filters. A background desktop still receives periodic previews. Close the desktop viewer to stop that stream. Disable the option on the host and disconnect to end sharing across sessions. An account preference cannot restrict someone who already has shell access as that user.
+
+In an unlocked session, secure input pauses remote keys and input source changes. The host permits unmodified pointer events only after checking the ordinary window, process and hit element. It rejects text fields, protected controls, menus, overlays and ambiguous targets. Custom controls depend on the accessibility information provided by their app. This does not mask video or turn off system protection. Lock screen login has separate checks.
 
 Window sync is a viewer preference. Updated peers stop sending individual window images and menus when it is off. Desktop input still checks the focused window and process IDs. The shared desktop can still show apps, notifications and dialogs. Limit access through the host sharing controls.
 
