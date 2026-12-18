@@ -66,7 +66,7 @@ The foreground window gets one hardware HEVC stream targeting 60 fps, up to a 5K
 
 The Dock and ⌘Tab can show one entry per eligible remote app, up to 24. Turn this off in the MacWeave menu. Quitting an entry hides it for the session and leaves the remote app running.
 
-Look for the teal display badge and hover for the app name and remote user. With both ends updated, icons come from the host even if the app is absent locally. A colored initial stands in when the icon is unavailable. Entries are temporary and close on disconnect. Avoid pinning them to the Dock.
+Look for the blue and purple MacWeave badge with two overlapping windows in the lower-right corner of each remote app icon. Hover for the app name and remote user. With both ends updated, icons come from the host even if the app is absent locally. A colored initial stands in when the icon is unavailable. Entries are temporary and close on disconnect. Avoid pinning them to the Dock.
 
 Configure excluded bundle IDs on the host and reconnect. Any custom exclusion suspends whole-display sharing. Application audio, manual clipboard text (16 KiB) and individual files (1 MiB) require explicit opt-in on both ends. See [privacy and limits](SECURITY.md).
 

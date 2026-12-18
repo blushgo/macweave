@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "DockPipe.h"
+#import "MacWeaveIcon.h"
 #include <sys/stat.h>
 
 static NSImage *applicationImage(NSData *data) {
@@ -19,6 +20,21 @@ static NSImage *applicationImage(NSData *data) {
     return icon;
 }
 
+static void drawDockBadge(void) {
+    // 32% of the 256-point canvas, including the white keyline.
+    NSRect badge = NSMakeRect(172, 2, 82, 82);
+    [NSGraphicsContext saveGraphicsState];
+    [NSColor.whiteColor setFill];
+    [MWIconRect(badge, 20) fill];
+    NSRect tile = NSInsetRect(badge, 4, 4);
+    CGContextRef context = NSGraphicsContext.currentContext.CGContext;
+    CGContextTranslateCTM(context, NSMinX(tile), NSMinY(tile));
+    CGContextScaleCTM(context, NSWidth(tile) / 848, NSHeight(tile) / 848);
+    CGContextTranslateCTM(context, -88, -88);
+    MWDrawMacWeaveIcon(YES);
+    [NSGraphicsContext restoreGraphicsState];
+}
+
 static NSImage *remoteIcon(NSString *name, NSImage *icon) {
     return [NSImage imageWithSize:NSMakeSize(256, 256) flipped:NO drawingHandler:^BOOL(NSRect rect) {
         if (icon) {
@@ -32,14 +48,7 @@ static NSImage *remoteIcon(NSString *name, NSImage *icon) {
             NSSize size = [letter sizeWithAttributes:attrs];
             [letter drawAtPoint:NSMakePoint(128 - size.width / 2, 128 - size.height / 2) withAttributes:attrs];
         }
-        [NSColor.whiteColor setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(154, 2, 100, 100)] fill];
-        [NSColor.systemTealColor setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(160, 8, 88, 88)] fill];
-        NSImage *symbol = [NSImage imageWithSystemSymbolName:@"display" accessibilityDescription:nil];
-        NSImage *white = [symbol imageWithSymbolConfiguration:
-            [NSImageSymbolConfiguration configurationWithPaletteColors:@[ NSColor.whiteColor ]]];
-        [white drawInRect:NSMakeRect(175, 27, 58, 50)];
+        drawDockBadge();
         return YES;
     }];
 }
