@@ -55,7 +55,13 @@ With both apps updated, you can connect while the signed-in host is locked, prov
 
 **Lock screen interaction is off by default.** Review [the privacy implications](SECURITY.md#when-the-host-locks). Enable desktop sharing and **允许查看系统锁屏并用键盘解锁** in MacWeave Host, leave exclusions empty, save and reconnect. If the host is already locked or locks during use, the foreground client opens the system lock screen automatically. A background client waits until you switch back. Close the viewer to keep waiting and choose **查看锁屏** to reopen it.
 
-Verify the remote system prompt, account and keyboard layout before clicking **启用键盘**. Check that a test character appears as a dot and Delete removes it. Stop if there is no feedback. Return submits, Esc stops forwarding, and switching away also disables the keyboard. MacWeave never saves or automatically submits your password.
+Verify the remote system prompt, account and keyboard layout before clicking **启用键盘**. Check that a test character appears as a dot and Delete removes it. Stop if there is no feedback. Return submits, Esc stops forwarding, and switching away also disables the keyboard. Manual input is never enrolled.
+
+**Automatic unlock on connect is off by default.** Anyone with access to the unlocked viewer Mac may be able to unlock the remote session. Only enable it on trusted devices.
+
+1. While connected, choose **MacWeave → 连接时自动解锁…**. Verify the account and address, enter the remote login password twice on the viewer and choose **保存到钥匙串并开启**. Requires an ABC or US layout and 1–128 printable ASCII characters.
+2. Keep the viewer focused when you next connect to a locked Mac. If macOS restores the app or the viewer cannot verify a launch from Dock or Finder, click **连接远程 Mac** to connect. Press Esc or switch away to cancel the three-second countdown. A lock during use, a background connection or an automatic retry never triggers submission. After a confirmed automatic unlock, the new session can keep the display awake for up to 20 seconds while windows return. Disconnecting or locking again ends this early.
+3. Without timely confirmation the option pauses. Check the system field before entering anything manually. To disable, change passwords or switch hosts, use **关闭并删除密码** in the same menu. Enroll again if needed.
 
 MacWeave uses its existing SSH connection without Apple Screen Sharing. macOS may restrict capture or input. The client can keep waiting if either is unavailable. This feature requires an existing logged-in session and does not cover logout, first login after restart or FileVault preboot.
 
@@ -76,6 +82,6 @@ Configure excluded bundle IDs on the host and reconnect. Any custom exclusion su
 
 MacWeave uses private macOS interfaces for some window, Space and virtual display operations. Changes to macOS can break them. The desktop reflects the current Space on the primary display. The optional lock screen viewer is separate.
 
-To uninstall, disconnect, revoke app permissions, remove both apps and delete the client settings at `~/Library/Application Support/MacWeave/Endpoint.plist`. See [security and privacy](SECURITY.md).
+To uninstall, disable automatic unlock and delete its Keychain item, disconnect, revoke app permissions, remove both apps and delete the client settings at `~/Library/Application Support/MacWeave/Endpoint.plist`. See [security and privacy](SECURITY.md).
 
 [MIT license](LICENSE). Mac is a trademark of Apple Inc. MacWeave is independent of Apple Inc. and is not endorsed by Apple.

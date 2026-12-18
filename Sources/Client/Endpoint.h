@@ -7,6 +7,7 @@
 @property(nonatomic, readonly, copy) NSString *source;
 @property(nonatomic, readonly, copy) NSString *address;
 @property(nonatomic, readonly) NSArray<NSString *> *sshArguments;
+- (NSString *)unlockBindingForDiagnostics:(NSData *)diagnostics;
 + (NSURL *)settingsURL;
 + (instancetype)readFromURL:(NSURL *)url;
 - (instancetype)initWithUser:(NSString *)user source:(NSString *)source address:(NSString *)address;

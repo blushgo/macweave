@@ -12,7 +12,13 @@
 
 ## 锁屏交互
 
-默认只等待。远端明确开启锁屏交互和主屏共享、排除列表为空时，已认证的客户端会在前台自动请求系统登录进程的画面。这会尝试唤醒显示器，并可能在本机显示远端账户名称、头像和锁屏提示。后台客户端会等到切回前台再请求。键盘转发仍需本人单独启用。应用不提供本地密码框，不保存或自动填充密码。系统负责认证。
+默认只等待。远端明确开启锁屏交互和主屏共享、排除列表为空时，已认证的客户端会在前台自动请求系统登录进程的画面。这会尝试唤醒显示器，并可能在本机显示远端账户名称、头像和锁屏提示。后台客户端会等到切回前台再请求。默认须本人单独启用键盘。认证始终由远程 macOS 完成。
+
+**自动解锁默认关闭。** 开启后，能使用本机已解锁会话的人可能直接打开远端桌面。工作机与个人机之间尤其应考虑这项风险。密码只在本机菜单明确设置，写入用户默认的本地文件钥匙串。自动读取不要求每次再次验证身份。稳定的应用签名很重要。自动解锁的偏好设置只保留开关、随机标识、钥匙串路径摘要和连接绑定摘要。
+
+每次仅对同一远端账号、两端地址及 SSH 主机密钥生效，要求主机严格校验、远端已登录、系统锁屏交互已授权、画面有效且系统安全输入可用。无法核实条件时请手动操作。无法保证系统输入框为空或推断所有键盘布局。若密码已变，可能产生一次失败的系统登录。提交后 8 秒内未收到对应票据的解锁确认会暂停自动解锁。确认表示系统随后解锁，无法证明一定是该密码通过了验证。开机磁盘解锁、注销及切换用户不在支持范围内。
+
+先从本机菜单「连接时自动解锁…」关闭并删除密码，再删除偏好或卸载。若原钥匙串锁定，请解锁后重试删除。若已更换默认钥匙串或丢失偏好，请在原钥匙串中核对并移除服务 `io.github.blushgo.macweave.client.unlock.v1` 的对应条目。
 
 **信任两台设备和 SSH 账户之后再启用。** 物理键码和修饰键会经 SSH 传输，两端软件都能接触这些敏感数据。客户端的「启用键盘」是本机防误触措施，不能限制自行实现协议的客户端。请核对真实登录界面，避免在共享、录屏或不可信环境下输入。切走窗口、画面超时或提交后需重新启用键盘。关闭窗口后恢复等待，彻底停止会话请断开。可在 Host 取消勾选锁屏交互并重连。
 
@@ -56,7 +62,13 @@ The session includes pixels, window titles, geometry, menus, focus, pointer and 
 
 An authenticated viewer can wait while the host is locked. Sharing pauses on lock and resumes automatically after unlock. Disconnect or quit the viewer to prevent automatic resumption.
 
-Lock screen viewing and keyboard control require a separate host opt-in, desktop sharing and an empty exclusions list. With those settings, the connected client automatically requests images of the login process when in the foreground. This can wake the display and show account information and lock messages. Background clients wait until activated. Keyboard forwarding still requires a separate action. Authentication remains with macOS. MacWeave does not store or autofill passwords.
+Lock screen viewing and keyboard control require a separate host opt-in, desktop sharing and an empty exclusions list. With those settings, the connected client automatically requests images of the login process when in the foreground. This can wake the display and show account information and lock messages. Background clients wait until activated. Manual keyboard forwarding requires a separate action. Authentication remains with macOS.
+
+**Automatic unlock is off by default.** Enabling it gives anyone using the unlocked viewer a potential path into the remote desktop. Only a local menu action enrolls the password in the default local file keychain. Reads can occur without a user-presence prompt. Use stable code signing. Preferences hold only an enabled flag, a hash of the keychain path and an identifier containing a random UUID and a digest of the endpoints, login account and authenticated SSH host key.
+
+The viewer requires a matching connection, a signed-in locked session, a fresh system frame and secure input. It cannot guarantee the password field is empty or identify every layout. A changed password may cause one failed login. Without an unlock event matching the submission ticket within eight seconds the feature pauses. A matching event confirms delivery followed by an unlock. It cannot establish which authentication method succeeded. Preboot disk unlock, logout and switching users are outside its scope.
+
+Remove the item from the viewer menu before uninstalling or clearing preferences. If deletion fails, unlock the original keychain and retry. If the default keychain changed or preferences were lost, check the original keychain for the corresponding `io.github.blushgo.macweave.client.unlock.v1` item.
 
 Trust both Macs and the SSH account before enabling this option. Physical keys and modifiers travel over SSH and both endpoints handle sensitive input. The viewer's keyboard button prevents accidental input in that viewer only. A different client could request the same capability. Check the real system prompt and stop if feedback is missing. Focus loss, stale frames and submission disarm the keyboard. Close the window to wait, or disconnect to end the session. Disable the option on the host and reconnect to revoke it.
 

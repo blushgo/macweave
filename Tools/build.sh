@@ -50,6 +50,9 @@ bundle() {
 PLIST
   plutil -lint "$contents/Info.plist"
   local frameworks=("${libs[@]}")
+  if [[ "$role" == Client ]]; then
+    frameworks+=(-framework Security)
+  fi
   if [[ "$role" == Display ]]; then
     frameworks=(-framework AppKit -framework CoreGraphics)
   fi

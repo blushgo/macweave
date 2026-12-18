@@ -2,6 +2,7 @@
 #import "Endpoint.h"
 #import "Decoder.h"
 #import "Login.h"
+#include <sys/ioctl.h>
 
 @implementation Link {
     NSTask *ssh;
@@ -31,7 +32,7 @@
     }
     [self post:@{@"op" : @"hello", @"v" : @(MWProtocolVersion), @"waitForUnlock" : @YES, @"loginView" : @YES}];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-        [self read];
+        [self read:endpoint];
     });
 }
 - (void)keyframe {
@@ -40,7 +41,8 @@
     idr = now();
     [self post:@{@"op" : @"idr"}];
 }
-- (void)read {
+- (void)read:(MWEndpoint *)endpoint {
+    BOOL first = YES;
     int fd = output.fileHandleForReading.fileDescriptor;
     Decoder *decoder = [Decoder new];
     __weak Link *weak = self;
@@ -85,9 +87,20 @@
                 NSDictionary *m = decodeMessage(d);
                 if (!m)
                     break;
+                NSString *binding = nil;
+                if (first && [m[@"event"] isEqual:@"hello"]) {
+                    int available = 0;
+                    NSFileHandle *errors = diagnostic.fileHandleForReading;
+                    if (ioctl(errors.fileDescriptor, FIONREAD, &available) == 0 && available > 0 && available <= 16384)
+                        binding = [endpoint unlockBindingForDiagnostics:[errors readDataOfLength:available]];
+                }
+                first = NO;
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    if (!self->closed)
+                    if (!self->closed) {
+                        if (binding)
+                            self->_unlockBinding = [binding copy];
                         [self.delegate receive:m];
+                    }
                 });
             }
         }

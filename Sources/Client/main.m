@@ -7,6 +7,9 @@
 #import "TransferUI.h"
 #import "AudioPlayer.h"
 #import "LoginWindow.h"
+#import "AutoUnlock.h"
+#import "UnlockPanel.h"
+#import <Carbon/Carbon.h>
 
 static NSMutableDictionary<NSNumber *, Twin *> *twins;
 static NSNumber *front, *lastFront;
@@ -19,6 +22,10 @@ static BOOL waiting, connected, started, paused, dirty, shuttingDown, applying;
 static BOOL remoteLocked;
 static BOOL canViewLogin;
 static MWLoginWindow *loginWindow;
+static MWAutoUnlock *autoUnlock;
+static BOOL unlockAccountMatches, foregroundConnect;
+static NSString *resumeBinding;
+static double resumeDeadline;
 static NSString *state, *applied, *delivery, *note;
 static __weak Twin *armed;
 static MWConnectionPanel *status;
@@ -293,6 +300,9 @@ static void menus(void) {
     NSMenu *app = sub(bar, @"MacWeave");
     add(app, @"连接状态…", @selector(status:), @",");
     add(app, @"连接设置…", @selector(settings:), @"").enabled = !connected && !waiting;
+    NSString *label = autoUnlock.enrolled && !autoUnlock.enabled ? @"连接时自动解锁（已暂停）…" : @"连接时自动解锁…";
+    add(app, label, @selector(editUnlock:), @"").state =
+        autoUnlock.enabled ? NSControlStateValueOn : NSControlStateValueOff;
     add(app, @"在程序坞中显示远程应用", @selector(toggleDock:), @"").state =
         MWDockEnabled() ? NSControlStateValueOn : NSControlStateValueOff;
     add(app, @"连接远程 Mac", @selector(connect:), @"").enabled = endpoint && !connected && !waiting;
@@ -359,7 +369,7 @@ static BOOL presentLogin(void) {
     [status orderOut:nil];
     return YES;
 }
-static void awaitUnlock(NSDictionary *packet) {
+static void awaitUnlock(NSDictionary *packet, BOOL initial) {
     remoteLocked = YES;
     canViewLogin = [packet[@"loginView"] isEqual:@YES];
     waiting = YES;
@@ -368,8 +378,11 @@ static void awaitUnlock(NSDictionary *packet) {
     [linkSession pauseInput];
     stopViewing();
     // Do not wake the remote display or take focus behind another application.
-    if (NSApp.active && presentLogin())
+    if (NSApp.active && presentLogin()) {
+        if (initial && unlockAccountMatches && [autoUnlock matches:linkSession.unlockBinding])
+            [loginWindow prepareAutoUnlock:autoUnlock];
         return;
+    }
     displayStatus();
     if (NSApp.active)
         [status makeKeyAndOrderFront:nil];
@@ -380,6 +393,8 @@ static void disconnect(void) {
     loginWindow.delegate = nil;
     [loginWindow close];
     loginWindow = nil;
+    unlockAccountMatches = foregroundConnect = NO;
+    resumeBinding = nil;
     canViewLogin = NO;
     waiting = NO;
     remoteLocked = NO;
@@ -389,7 +404,7 @@ static void disconnect(void) {
     stopViewing();
     lastBeat = 0;
 }
-static void start(void) {
+static void start(BOOL explicitConnect) {
     if (waiting || connected || shuttingDown)
         return;
     if (isLocked()) {
@@ -407,6 +422,9 @@ static void start(void) {
     state = @"正在连接远程 Mac…";
     nextTry = 0;
     waiting = YES;
+    foregroundConnect = explicitConnect;
+    if (explicitConnect)
+        resumeBinding = nil;
     lastBeat = now();
     sampleTime = now();
     linkSession = [Link new];
@@ -414,6 +432,29 @@ static void start(void) {
     [linkSession openEndpoint:endpoint];
     updateMenus();
     displayStatus();
+}
+// AppKit can reopen the viewer without a click, for instance at sign-in.
+// Never use the focus we request ourselves as evidence of a user launch.
+static BOOL desktopLaunch(NSAppleEventDescriptor *event, AEEventID kind) {
+    if (event.eventClass != kCoreEventClass || event.eventID != kind ||
+        [event paramDescriptorForKeyword:keyAELaunchedAsLogInItem] ||
+        [event paramDescriptorForKeyword:keyAELaunchedAsServiceItem])
+        return NO;
+    pid_t sender = [event attributeDescriptorForKeyword:keySenderPIDAttr].int32Value;
+    if (sender <= 1)
+        return NO;
+    NSString *path = [NSRunningApplication runningApplicationWithProcessIdentifier:sender].executableURL.path;
+    return [path isEqual:@"/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"] ||
+           [path isEqual:@"/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder"];
+}
+static void launchConnection(BOOL direct) {
+    if (!direct && autoUnlock.enabled) {
+        state = @"等待主动连接";
+        note = @"点「连接远程 Mac」后，才会在需要时使用钥匙串自动解锁。";
+        displayStatus();
+        return;
+    }
+    start(direct);
 }
 static void fail(NSString *message, BOOL retry) {
     disconnect();
@@ -578,6 +619,14 @@ static void position(void) {
 - (void)hideApp:(id)sender {
     [NSApp hide:nil];
 }
+- (void)editUnlock:(id)sender {
+    Link *original = linkSession;
+    MWEditAutoUnlock(autoUnlock, endpoint, ^NSString *{
+        return original == linkSession && unlockAccountMatches && (connected || remoteLocked)
+            ? original.unlockBinding : nil;
+    });
+    updateMenus();
+}
 - (void)settings:(id)sender {
     if (connected || waiting || isLocked())
         return;
@@ -589,7 +638,7 @@ static void position(void) {
         return;
     endpoint = updated;
     tries = 0;
-    start();
+    start(YES);
 }
 - (void)viewLogin:(id)sender {
     presentLogin();
@@ -612,7 +661,7 @@ static void position(void) {
     }
     if (!connected) {
         tries = 0;
-        start();
+        start(YES);
         return;
     }
     [status orderOut:nil];
@@ -705,6 +754,7 @@ static void position(void) {
             [linkSession post:request];
     };
     endpoint = [MWEndpoint readFromURL:MWEndpoint.settingsURL];
+    autoUnlock = [MWAutoUnlock new];
     status = [[MWConnectionPanel alloc] initWithTarget:controller];
     menus();
     installKeys();
@@ -720,9 +770,10 @@ static void position(void) {
                                                 usingBlock:^(NSNotification *n) {
                                                     menuDepth = MAX(0, menuDepth - 1);
                                                 }];
-    [NSApp activateIgnoringOtherApps:YES];
+    BOOL direct = [n.userInfo[NSApplicationLaunchIsDefaultLaunchKey] boolValue] &&
+                  desktopLaunch(NSAppleEventManager.sharedAppleEventManager.currentAppleEvent, kAEOpenApplication);
     showStatus();
-    start();
+    launchConnection(direct);
     repeat(.1, ^{
         if ((waiting || connected || nextTry > 0) && isLocked()) {
             disconnect();
@@ -735,7 +786,7 @@ static void position(void) {
             showStatus();
         }
         if (nextTry && now() >= nextTry)
-            start();
+            start(NO);
         if (waiting && now() - lastBeat > 12) {
             fail(@"连接远程 Mac 超时", YES);
             return;
@@ -783,7 +834,8 @@ static void position(void) {
     if (!connected) {
         if (!waiting) {
             tries = 0;
-            start();
+            launchConnection(desktopLaunch(NSAppleEventManager.sharedAppleEventManager.currentAppleEvent,
+                                           kAEReopenApplication));
         }
         showStatus();
     } else if (desktopTitle()) {
@@ -798,6 +850,8 @@ static void position(void) {
     return NO;
 }
 - (void)applicationWillResignActive:(NSNotification *)n {
+    foregroundConnect = NO;
+    resumeBinding = nil;
     releaseKeys();
 }
 - (void)applicationWillTerminate:(NSNotification *)n {
@@ -816,7 +870,10 @@ static void position(void) {
         if ([event isEqual:@"unlocked"]) {
             // Retire the old decoder and input queue. The new host instance
             // rechecks permissions, session ownership and the screen lock.
+            NSString *binding = loginWindow.autoUnlockConfirmed ? linkSession.unlockBinding : nil;
             disconnect();
+            resumeBinding = binding;
+            resumeDeadline = now() + 5;
             state = @"远程 Mac 已解锁，正在恢复窗口…";
             nextTry = now() + .65;
             displayStatus();
@@ -838,9 +895,15 @@ static void position(void) {
                                           : @"请在远端检查录屏和辅助功能授权", NO);
             return;
         }
+        unlockAccountMatches = [endpoint.user isEqual:m[@"unlockAccount"]];
+        BOOL handoff = [resumeBinding isEqual:linkSession.unlockBinding] && unlockAccountMatches &&
+                       now() < resumeDeadline && NSApp.active && !isLocked();
+        resumeBinding = nil;
+        BOOL initial = foregroundConnect;
+        foregroundConnect = NO;
         if ([m[@"locked"] boolValue]) {
             if ([m[@"holding"] isEqual:@YES])
-                awaitUnlock(m);
+                awaitUnlock(m, initial);
             else
                 fail(@"请先解锁远程 Mac 或更新 MacWeave Host", NO);
             return;
@@ -848,6 +911,8 @@ static void position(void) {
         tries = 0;
         waiting = NO;
         connected = YES;
+        if (handoff)
+            [linkSession post:@{@"op":@"unlockHandoff"}];
         MWTransferStart(linkSession, m[@"transfer"]);
         canListen = [m[@"appAudio"] isEqual:@YES];
         activity =
@@ -860,7 +925,7 @@ static void position(void) {
     if (!connected)
         return;
     if ([event isEqual:@"locked"]) {
-        awaitUnlock(m);
+        awaitUnlock(m, NO);
         return;
     }
     if ([event isEqual:@"audioStopped"] && [audioToken isEqual:m[@"token"]]) {

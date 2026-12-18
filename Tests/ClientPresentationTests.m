@@ -2,10 +2,28 @@
 // or touching the user's configured endpoint.
 #import "Windows.h"
 #import "LoginWindow.h"
+#import "AutoUnlock.h"
 #include <assert.h>
 
 static BOOL localLock, active;
-static int presentations, dismissals;
+static int presentations, dismissals, prepared, handoffs;
+
+@interface TestLink : Link
+@end
+@implementation TestLink
+- (NSString *)unlockBinding { return @"synthetic"; }
+- (void)post:(NSDictionary *)message {
+    if ([message[@"op"] isEqual:@"unlockHandoff"])
+        handoffs++;
+}
+@end
+
+@interface TestOption : MWAutoUnlock
+@end
+@implementation TestOption
+- (BOOL)enabled { return YES; }
+- (BOOL)matches:(NSString *)value { return [value isEqual:@"synthetic"]; }
+@end
 
 @interface TestApplication : NSObject
 @end
@@ -18,6 +36,7 @@ static TestApplication *app;
 
 @interface TestViewer : NSObject
 @property(weak) id<NSWindowDelegate> delegate;
+@property BOOL autoUnlockConfirmed;
 @end
 @implementation TestViewer
 - (instancetype)initWithLink:(Link *)link target:(id)target {
@@ -32,6 +51,7 @@ static TestApplication *app;
     [_delegate windowWillClose:[NSNotification notificationWithName:NSWindowWillCloseNotification object:self]];
 }
 - (void)receiveLogin:(NSDictionary *)packet {}
+- (void)prepareAutoUnlock:(MWAutoUnlock *)option { prepared++; }
 - (void)tick {}
 @end
 
@@ -90,6 +110,56 @@ static void login(void) {
     locked(YES);
     assert(!loginWindow && presentations == 4);
     disconnect();
+
+    localLock = NO;
+    endpoint = [[MWEndpoint alloc] initWithUser:@"tester" source:@"192.0.2.1" address:@"192.0.2.2"];
+    autoUnlock = [[TestOption alloc] initWithDefaults:nil keychain:NULL];
+    assert(!desktopLaunch(nil, kAEOpenApplication));
+    launchConnection(NO);
+    assert(!linkSession && !waiting && !foregroundConnect);
+    for (int i = 0; i < 5; i++) {
+        active = i != 2;
+        foregroundConnect = i != 1;
+        waiting = YES;
+        linkSession = [TestLink new];
+        [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@YES, @"holding":@YES,
+                              @"ax":@YES, @"sc":@YES, @"loginView":@(i != 4),
+                              @"unlockAccount":i == 3 ? @"other" : @"tester"}];
+        active = YES;
+        [controller applicationDidBecomeActive:activation];
+        [controller viewLogin:nil];
+        assert(prepared == 1);
+        disconnect();
+    }
+    connected = YES;
+    unlockAccountMatches = YES;
+    linkSession = [TestLink new];
+    [controller receive:@{@"event":@"locked", @"loginView":@YES}];
+    assert(loginWindow && prepared == 1);
+    disconnect();
+
+    for (int i = 0; i < 6; i++) {
+        waiting = foregroundConnect = active = YES;
+        linkSession = [TestLink new];
+        [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@YES, @"holding":@YES,
+                              @"ax":@YES, @"sc":@YES, @"loginView":@YES, @"unlockAccount":@"tester"}];
+        loginWindow.autoUnlockConfirmed = i != 1;
+        [controller receive:@{@"event":@"unlocked"}];
+        assert(!remoteLocked && nextTry && !foregroundConnect);
+        if (i == 2)
+            resumeDeadline = now() - 1;
+        if (i == 3)
+            resumeBinding = @"changed";
+        if (i == 4)
+            [controller applicationWillResignActive:
+                [NSNotification notificationWithName:NSApplicationWillResignActiveNotification object:app]];
+        waiting = YES;
+        linkSession = [TestLink new];
+        [controller receive:@{@"event":@"hello", @"v":@(MWProtocolVersion), @"locked":@NO,
+                              @"ax":@YES, @"sc":@YES, @"unlockAccount":i == 5 ? @"other" : @"tester"}];
+        assert(connected && !resumeBinding && handoffs == 1);
+        disconnect();
+    }
 }
 
 static void windows(void) {

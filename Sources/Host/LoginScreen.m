@@ -6,6 +6,21 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <unistd.h>
 
+// The lock viewer exits after authentication. The replacement Host owns a
+// short, non-renewable display assertion while the first mirrors populate.
+static IOPMAssertionID handoff = kIOPMNullAssertionID;
+void MWBeginUnlockHandoff(void) {
+    if (handoff == kIOPMNullAssertionID)
+        IOPMAssertionCreateWithDescription(kIOPMAssertPreventUserIdleDisplaySleep,
+            CFSTR("MacWeave unlock handoff"), NULL, NULL, NULL, 20,
+            kIOPMAssertionTimeoutActionTurnOff, &handoff);
+}
+void MWEndUnlockHandoff(void) {
+    if (handoff != kIOPMNullAssertionID)
+        IOPMAssertionRelease(handoff);
+    handoff = kIOPMNullAssertionID;
+}
+
 pid_t MWLoginOwner(void) {
     NSDictionary *s = CFBridgingRelease(CGSessionCopyCurrentDictionary());
     if (![s[@"CGSSessionScreenIsLocked"] isEqual:@YES] || ![s[@"kCGSSessionOnConsoleKey"] isEqual:@YES] ||
@@ -84,12 +99,27 @@ void MWCaptureLogin(void (^reply)(NSString *, NSData *, pid_t)) {
         }];
 }
 
+// Physical keys are predictable only for the supported ANSI layouts.
+static BOOL automaticLayout(void) {
+    CGEventFlags flags = CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);
+    if (flags & (kCGEventFlagMaskAlphaShift | kCGEventFlagMaskControl | kCGEventFlagMaskAlternate |
+                 kCGEventFlagMaskCommand | kCGEventFlagMaskShift))
+        return NO;
+    TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+    if (!source)
+        return NO;
+    NSString *layout = (__bridge NSString *)TISGetInputSourceProperty(source, kTISPropertyInputSourceID);
+    BOOL supported = [layout isEqual:@"com.apple.keylayout.ABC"] || [layout isEqual:@"com.apple.keylayout.US"];
+    CFRelease(source);
+    return supported;
+}
+
 @implementation MWLoginScreen {
     NSString *view, *ticket, *previous;
     double issued, prior, requested;
     pid_t owner;
     CGDirectDisplayID screen;
-    BOOL capturing;
+    BOOL capturing, submitted;
 }
 
 - (void)invalidate {
@@ -112,6 +142,7 @@ void MWCaptureLogin(void (^reply)(NSString *, NSData *, pid_t)) {
             return;
         if (![view isEqual:identifier]) {
             [self invalidate];
+            _submittedTicket = nil;
             view = identifier;
             IOPMAssertionID wake = kIOPMNullAssertionID;
             if (IOPMAssertionDeclareUserActivity(CFSTR("View locked Mac"), kIOPMUserActiveLocal, &wake) ==
@@ -144,6 +175,7 @@ void MWCaptureLogin(void (^reply)(NSString *, NSData *, pid_t)) {
                     msg[@"jpeg"] = [jpeg base64EncodedStringWithOptions:0];
                     msg[@"ticket"] = session->ticket;
                     msg[@"keyboard"] = @([session allowsKeys]);
+                    msg[@"autoInput"] = @([msg[@"keyboard"] boolValue] && !session->submitted && automaticLayout());
                 } else {
                     [session invalidate];
                 }
@@ -155,6 +187,7 @@ void MWCaptureLogin(void (^reply)(NSString *, NSData *, pid_t)) {
     if (![view isEqual:identifier])
         return;
     if ([op isEqual:@"loginEnd"]) {
+        _submittedTicket = nil;
         [self invalidate];
         view = nil;
         return;
@@ -162,7 +195,9 @@ void MWCaptureLogin(void (^reply)(NSString *, NSData *, pid_t)) {
     if (![op isEqual:@"loginPress"] || !MWLoginKey(d[@"code"], d[@"flags"]))
         return;
     BOOL valid = MWLoginTicket(d[@"ticket"], ticket, issued, previous, prior, now());
-    if (!valid || ![self allowsKeys]) {
+    BOOL automatic = [d[@"automatic"] isEqual:@YES];
+    if (!valid || ![self allowsKeys] || (automatic && (submitted || !automaticLayout()))) {
+        _submittedTicket = nil;
         [self invalidate];
         reply(@{@"event":@"loginStopped", @"view":identifier});
         return;
@@ -171,17 +206,23 @@ void MWCaptureLogin(void (^reply)(NSString *, NSData *, pid_t)) {
     CGKeyCode key = [d[@"code"] unsignedShortValue];
     CGEventRef down = CGEventCreateKeyboardEvent(NULL, key, true);
     CGEventRef up = CGEventCreateKeyboardEvent(NULL, key, false);
-    if (down && up && [self allowsKeys]) {
+    BOOL delivered = down && up && [self allowsKeys];
+    _submittedTicket = nil;
+    if (delivered) {
         CGEventSetFlags(down, [d[@"flags"] unsignedIntValue]);
         CGEventSetFlags(up, [d[@"flags"] unsignedIntValue]);
         CGEventPostToPid(owner, down);
         CGEventPostToPid(owner, up);
+        if (automatic && key == 36)
+            _submittedTicket = [d[@"ticket"] copy];
     }
     if (down)
         CFRelease(down);
     if (up)
         CFRelease(up);
-    if (key == 36 || key == 76)
+    if (!delivered || key == 36 || key == 76) {
+        submitted = YES;
         [self invalidate];
+    }
 }
 @end

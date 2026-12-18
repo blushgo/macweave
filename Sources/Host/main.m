@@ -39,6 +39,7 @@ static double heartbeat;
 static _Atomic(MWSessionPhase) phase;
 static BOOL canWait;
 static BOOL allowLogin;
+static double handoffDeadline;
 static MWLoginScreen *loginScreen;
 static BOOL loginEnabled(void) {
     return allowLogin && MWDesktopAllowed && [NSUserDefaults.standardUserDefaults boolForKey:MWAllowLogin];
@@ -71,6 +72,8 @@ void notifyClient(NSDictionary *d) {
     sendPacket(message(d));
 }
 static void stopSharing(void) {
+    handoffDeadline = 0;
+    MWEndUnlockHandoff();
     transfers = nil;
     endCatalog();
     releaseInput();
@@ -90,6 +93,7 @@ static void checkSession(void) {
     if (next == previous)
         return;
     phase = next;
+    NSString *submitted = loginScreen.submittedTicket;
     loginScreen = nil;
     if (next == MWRefused) {
         finish();
@@ -97,7 +101,8 @@ static void checkSession(void) {
         stopSharing();
         enqueue(message(@{@"event" : @"locked", @"loginView" : @(loginEnabled())}), MWStatus);
     } else {
-        enqueue(message(@{@"event" : @"unlocked"}), MWStatus);
+        enqueue(message(submitted ? @{@"event":@"unlocked", @"submittedTicket":submitted} :
+                                    @{@"event":@"unlocked"}), MWStatus);
         // The viewer closes this channel on receipt. Bound the wait if it stalls.
         later(3, ^{
             finish();
@@ -129,6 +134,7 @@ static void handle(NSDictionary *d) {
             @"transfer" : @(phase == MWStreaming ? allowedTransfers() : 0),
             @"appAudio" : @(phase == MWStreaming && MWAudioAllowed),
             @"holding" : @(phase == MWWaitingForUnlock),
+            @"unlockAccount" : loginEnabled() ? NSUserName() : @"",
             @"loginView" : @(phase == MWWaitingForUnlock && loginEnabled())
         }), MWStatus);
         if (phase == MWRefused) {
@@ -138,8 +144,11 @@ static void handle(NSDictionary *d) {
             return;
         }
         heartbeat = now();
-        if (phase == MWStreaming)
+        if (phase == MWStreaming) {
+            if (loginEnabled())
+                handoffDeadline = now() + 3;
             startCatalog();
+        }
         return;
     }
     if ([op isEqual:@"bye"]) {
@@ -149,6 +158,13 @@ static void handle(NSDictionary *d) {
     checkSession();
     if (phase != MWStreaming && phase != MWWaitingForUnlock)
         return;
+    if ([op isEqual:@"unlockHandoff"]) {
+        if (phase == MWStreaming && now() < handoffDeadline && loginEnabled() &&
+            AXIsProcessTrusted() && CGPreflightScreenCaptureAccess())
+            MWBeginUnlockHandoff();
+        handoffDeadline = 0;
+        return;
+    }
     if ([op isEqual:@"ping"]) {
         heartbeat = now();
         if (queued < 1024 * 1024)

@@ -27,9 +27,29 @@ static void testAddresses(void) {
         isEqual:@"exec \"$HOME/Applications/MacWeave Host.app/Contents/MacOS/MacWeaveHost\" --bridge"]);
     for (NSString *required in @[
              @"BatchMode=yes", @"StrictHostKeyChecking=yes", @"ClearAllForwardings=yes", @"ForwardAgent=no",
-             @"ForwardX11=no", @"ControlPath=none", @"ProxyCommand=none"
+             @"ForwardX11=no", @"ControlPath=none", @"ProxyCommand=none", @"FingerprintHash=sha256",
+             @"VerifyHostKeyDNS=no", @"LogVerbose=sshconnect.c:verify_host_key():*"
          ])
         assert([args containsObject:required]);
+}
+
+static void testBinding(void) {
+    NSString *src = @"192.0.2.1", *dst = @"192.0.2.2";
+    MWEndpoint *selected = endpoint(@"guest", src, dst);
+    NSString *line = @"debug1: sshconnect.c:verify_host_key():123 (bin=/usr/bin/ssh, pid=98): "
+                     @"Server host key: ssh-ed25519 SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\r\n";
+    NSData *trace = [line dataUsingEncoding:NSUTF8StringEncoding];
+    NSString *binding = [selected unlockBindingForDiagnostics:trace];
+    assert(binding.length == 44);
+    for (MWEndpoint *other in @[ endpoint(@"other", src, dst), endpoint(@"guest", @"192.0.2.3", dst),
+                                 endpoint(@"guest", src, @"192.0.2.3") ])
+        assert(![binding isEqual:[other unlockBindingForDiagnostics:trace]]);
+    for (NSString *invalid in @[ @"", [line stringByAppendingString:line], [@"noise\n" stringByAppendingString:line],
+                                 [line stringByReplacingOccurrencesOfString:@"SHA256:" withString:@"MD5:"] ])
+        assert(![selected unlockBindingForDiagnostics:[invalid dataUsingEncoding:NSUTF8StringEncoding]]);
+    NSString *other = [line stringByReplacingOccurrencesOfString:@"SHA256:A" withString:@"SHA256:B"];
+    NSString *rotated = [selected unlockBindingForDiagnostics:[other dataUsingEncoding:NSUTF8StringEncoding]];
+    assert(rotated && ![rotated isEqual:binding]);
 }
 
 static void testSettings(NSURL *folder) {
@@ -58,6 +78,7 @@ static void testChannel(void) {
 int main(void) {
     @autoreleasepool {
         testAddresses();
+        testBinding();
         testChannel();
         NSString *temp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"MacWeave-XXXXXX"];
         char *path = strdup(temp.fileSystemRepresentation);
