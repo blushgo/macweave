@@ -1,5 +1,7 @@
 #import "LoginScreen.h"
 #import "Login.h"
+#import "Capture.h"
+#import "VideoSize.h"
 #import "Platform.h"
 #import <Carbon/Carbon.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
@@ -33,72 +35,6 @@ pid_t MWLoginOwner(void) {
     return app.processIdentifier > 1 ? app.processIdentifier : 0;
 }
 
-// Reject solid placeholder frames, including protected content returned as black.
-static BOOL hasContent(CGImageRef image) {
-    uint8_t pixels[96 * 54] = {0};
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceGray();
-    CGContextRef c = CGBitmapContextCreate(pixels, 96, 54, 8, 96, space, (CGBitmapInfo)kCGImageAlphaNone);
-    CGColorSpaceRelease(space);
-    if (!c)
-        return NO;
-    CGContextDrawImage(c, CGRectMake(0, 0, 96, 54), image);
-    CGContextRelease(c);
-    int low = 255, high = 0;
-    for (size_t i = 0; i < sizeof pixels; i++) {
-        low = MIN(low, pixels[i]);
-        high = MAX(high, pixels[i]);
-    }
-    return high - low >= 16;
-}
-
-void MWCaptureLogin(void (^reply)(NSString *, NSData *, pid_t)) {
-    pid_t owner = MWLoginOwner();
-    CGDirectDisplayID screen = CGMainDisplayID();
-    if (!owner || !CGDisplayIsActive(screen)) {
-        reply(owner ? @"asleep" : @"focus", nil, 0);
-        return;
-    }
-    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
-        completionHandler:^(SCShareableContent *content, NSError *error) {
-            SCDisplay *main = nil;
-            SCRunningApplication *login = nil;
-            for (SCDisplay *d in content.displays)
-                if (d.displayID == screen)
-                    main = d;
-            for (SCRunningApplication *app in content.applications)
-                if (app.processID == owner && [app.bundleIdentifier isEqual:@"com.apple.loginwindow"])
-                    login = app;
-            if (!main || !login || !goodRect(main.frame) || owner != MWLoginOwner()) {
-                reply(!content ? @"catalog" : !main ? @"display" : !login ? @"unshared" : @"changed", nil, 0);
-                return;
-            }
-            // Use an inclusion filter, never a whole display or a saved desktop frame.
-            SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:main
-                                                       includingApplications:@[ login ] exceptingWindows:@[]];
-            filter.includeMenuBar = NO;
-            SCStreamConfiguration *options = [SCStreamConfiguration new];
-            CGFloat scale = MIN(1440.0 / main.frame.size.width, 900.0 / main.frame.size.height);
-            options.width = MAX(1, round(main.frame.size.width * scale));
-            options.height = MAX(1, round(main.frame.size.height * scale));
-            options.showsCursor = NO;
-            [SCScreenshotManager captureImageWithFilter:filter configuration:options
-                completionHandler:^(CGImageRef image, NSError *failure) {
-                    if (owner != MWLoginOwner() || screen != CGMainDisplayID() || !CGDisplayIsActive(screen)) {
-                        reply(@"changed", nil, 0);
-                        return;
-                    }
-                    if (!image || failure || !hasContent(image)) {
-                        reply(failure || !image ? @"capture" : @"blank", nil, 0);
-                        return;
-                    }
-                    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
-                    NSData *jpeg = [rep representationUsingType:NSBitmapImageFileTypeJPEG
-                                                      properties:@{NSImageCompressionFactor : @.85}];
-                    reply(jpeg.length ? @"image" : @"capture", jpeg, owner);
-                }];
-        }];
-}
-
 // Physical keys are predictable only for the supported ANSI layouts.
 static BOOL automaticLayout(void) {
     CGEventFlags flags = CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);
@@ -119,18 +55,89 @@ static BOOL automaticLayout(void) {
     double issued, prior, requested;
     pid_t owner;
     CGDirectDisplayID screen;
-    BOOL capturing, submitted;
+    uint32_t epoch;
+    BOOL capturing, submitted, checkingLease;
+    VideoLane *lane;
+}
+
+- (void)dealloc {
+    [lane stop];
 }
 
 - (void)invalidate {
+    [lane stop];
+    lane = nil;
+    capturing = NO;
     ticket = previous = nil;
     issued = prior = 0;
     owner = 0;
 }
 
 - (BOOL)allowsKeys {
-    return MWLoginTarget(owner, MWLoginOwner(), screen, CGMainDisplayID(), IsSecureEventInputEnabled(),
+    return [lane loginReady] &&
+           MWLoginTarget(owner, MWLoginOwner(), screen, CGMainDisplayID(), IsSecureEventInputEnabled(),
                          CGDisplayIsActive(screen) && AXIsProcessTrusted() && CGPreflightScreenCaptureAccess());
+}
+
+// Each view gets one inclusion filter, one encoder and a short renewable lease.
+// The filter never includes other applications, even during the unlock transition.
+- (void)startVideo {
+    pid_t target = MWLoginOwner();
+    CGDirectDisplayID display = CGMainDisplayID();
+    if (!target || !CGDisplayIsActive(display))
+        return;
+    capturing = YES;
+    NSString *identifier = view;
+    uint32_t generation = epoch;
+    __weak MWLoginScreen *weak = self;
+    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
+        completionHandler:^(SCShareableContent *content, NSError *error) {
+            SCDisplay *main = nil;
+            SCRunningApplication *login = nil;
+            for (SCDisplay *d in content.displays)
+                if (d.displayID == display)
+                    main = d;
+            for (SCRunningApplication *app in content.applications)
+                if (app.processID == target && [app.bundleIdentifier isEqual:@"com.apple.loginwindow"])
+                    login = app;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                MWLoginScreen *session = weak;
+                if (!session || !session->capturing || session->epoch != generation ||
+                    ![session->view isEqual:identifier])
+                    return;
+                session->capturing = NO;
+                if (error || !main || !login || !goodRect(main.frame) || !MWLoginFresh(session->requested, now()))
+                    return;
+                SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:main
+                                                           includingApplications:@[ login ] exceptingWindows:@[]];
+                filter.includeMenuBar = NO;
+                CGSize points = main.frame.size;
+                CGFloat scale = MIN(MWLoginWidth / points.width, MWLoginHeight / points.height);
+                VideoLane *video = [VideoLane new];
+                BOOL ok = [video followLogin:filter size:MWCaptureSize(points, scale) epoch:generation valid:^BOOL{
+                    return target == MWLoginOwner() && display == CGMainDisplayID() && CGDisplayIsActive(display) &&
+                           CGPreflightScreenCaptureAccess() && AXIsProcessTrusted() &&
+                           [NSUserDefaults.standardUserDefaults boolForKey:MWAllowLogin];
+                }];
+                if (ok) {
+                    session->owner = target;
+                    session->screen = display;
+                    session->lane = video;
+                }
+            });
+        }];
+}
+
+- (void)checkLease {
+    if (!view || !MWLoginFresh(requested, now())) {
+        checkingLease = NO;
+        [self invalidate];
+        view = nil;
+        return;
+    }
+    checkingLease = YES;
+    __weak MWLoginScreen *weak = self;
+    later(MWLoginLifetime, ^{ [weak checkLease]; });
 }
 
 - (void)handle:(NSDictionary *)d reply:(void (^)(NSDictionary *))reply {
@@ -138,50 +145,44 @@ static BOOL automaticLayout(void) {
     if (!MWLoginUUID(identifier))
         return;
     if ([op isEqual:@"loginFrame"]) {
-        if (capturing || now() - requested < .12)
+        uint32_t generation = MWLoginEpoch(d[@"epoch"]);
+        if (!generation || ([view isEqual:identifier] && (epoch != generation || now() - requested < .12)))
             return;
+        requested = now();
         if (![view isEqual:identifier]) {
             [self invalidate];
-            _submittedTicket = nil;
             view = identifier;
+            epoch = generation;
+            if (!checkingLease)
+                [self checkLease];
             IOPMAssertionID wake = kIOPMNullAssertionID;
-            if (IOPMAssertionDeclareUserActivity(CFSTR("View locked Mac"), kIOPMUserActiveLocal, &wake) ==
+            if ([d[@"wake"] isEqual:@YES] &&
+                IOPMAssertionDeclareUserActivity(CFSTR("View locked Mac"), kIOPMUserActiveLocal, &wake) ==
                 kIOReturnSuccess)
                 IOPMAssertionRelease(wake);
         }
-        requested = now();
-        CGDirectDisplayID display = CGMainDisplayID();
-        capturing = YES;
-        __weak MWLoginScreen *weak = self;
-        MWCaptureLogin(^(NSString *result, NSData *jpeg, pid_t target) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                MWLoginScreen *session = weak;
-                if (!session)
-                    return;
-                session->capturing = NO;
-                if (![session->view isEqual:identifier])
-                    return;
-                NSMutableDictionary *msg = [@{@"event":@"loginFrame", @"view":identifier, @"result":result} mutableCopy];
-                if (jpeg.length && jpeg.length <= MWLoginJPEGMax && target > 1 && target == MWLoginOwner() &&
-                    display == CGMainDisplayID() && MWLoginFresh(session->requested, now())) {
-                    if (target != session->owner || display != session->screen)
-                        [session invalidate];
-                    session->owner = target;
-                    session->screen = display;
-                    session->previous = session->ticket;
-                    session->prior = session->issued;
-                    session->ticket = NSUUID.UUID.UUIDString;
-                    session->issued = session->requested;
-                    msg[@"jpeg"] = [jpeg base64EncodedStringWithOptions:0];
-                    msg[@"ticket"] = session->ticket;
-                    msg[@"keyboard"] = @([session allowsKeys]);
-                    msg[@"autoInput"] = @([msg[@"keyboard"] boolValue] && !session->submitted && automaticLayout());
-                } else {
-                    [session invalidate];
-                }
-                reply(msg);
-            });
-        });
+        NSMutableDictionary *msg = [@{@"event":@"loginFrame", @"view":view, @"epoch":@(epoch)} mutableCopy];
+        BOOL valid = !lane || [lane renewLogin];
+        uint32_t sequence = [lane loginSequence];
+        if (!valid) {
+            [self invalidate];
+            msg[@"result"] = @"expired";
+        } else if (sequence) {
+            msg[@"sequence"] = @(sequence);
+            previous = ticket;
+            prior = issued;
+            ticket = NSUUID.UUID.UUIDString;
+            issued = requested;
+            msg[@"ticket"] = ticket;
+            msg[@"keyboard"] = @([self allowsKeys]);
+            msg[@"autoInput"] = @([msg[@"keyboard"] boolValue] && !submitted && automaticLayout());
+            msg[@"result"] = @"video";
+        } else {
+            if (!lane && !capturing)
+                [self startVideo];
+            msg[@"result"] = CGDisplayIsActive(CGMainDisplayID()) ? @"starting" : @"asleep";
+        }
+        reply(msg);
         return;
     }
     if (![view isEqual:identifier])
@@ -222,7 +223,8 @@ static BOOL automaticLayout(void) {
         CFRelease(up);
     if (!delivered || key == 36 || key == 76) {
         submitted = YES;
-        [self invalidate];
+        ticket = previous = nil;
+        issued = prior = 0;
     }
 }
 @end

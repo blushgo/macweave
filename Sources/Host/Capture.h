@@ -4,11 +4,17 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 BOOL sendPacket(NSData *packet);
 BOOL congested(void);
+BOOL sendLoginVideo(NSData *packet, BOOL (^valid)(void));
 void notifyClient(NSDictionary *msg);
 @interface VideoLane : NSObject
 @property(copy) NSString *audioToken;
 - (void)follow:(SCWindow *)w scale:(CGFloat)scale;
 - (void)followDesktop:(SCContentFilter *)filter size:(CGSize)size;
+- (BOOL)followLogin:(SCContentFilter *)filter size:(CGSize)size epoch:(uint32_t)epoch
+             valid:(BOOL (^)(void))valid;
+- (BOOL)renewLogin;
+- (BOOL)loginReady;
+- (uint32_t)loginSequence;
 - (void)stop;
 - (void)keyframe;
 - (NSDictionary *)stats;

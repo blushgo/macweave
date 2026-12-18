@@ -60,10 +60,12 @@ int main(int argc, char **argv) {
         MWDesktopAllowed = ![scenario isEqual:@"private"];
         BOOL optIn = ![scenario isEqual:@"default"], viewer = ![scenario isEqual:@"legacy"];
         [NSUserDefaults.standardUserDefaults registerDefaults:@{MWAllowLogin : @(optIn)}];
-        BOOL allowed = optIn && viewer && MWDesktopAllowed;
-        handle(@{@"op" : @"hello", @"v" : @1, @"waitForUnlock" : @YES, @"loginView" : @(viewer)});
+        BOOL video = ![scenario isEqual:@"still"];
+        BOOL allowed = optIn && viewer && video && MWDesktopAllowed;
+        handle(@{@"op" : @"hello", @"v" : @1, @"waitForUnlock" : @YES, @"loginView" : @(viewer), @"loginVideo":@(video)});
         NSDictionary *reply = expect(@"hello");
         assert([reply[@"holding"] boolValue] == lockedSignal);
+        assert([reply[@"loginVideo"] boolValue] == allowed);
         assert([reply[@"loginView"] boolValue] == (lockedSignal && allowed));
         assert([reply[@"unlockAccount"] isEqual:(allowed ? NSUserName() : @"")]);
         if (!lockedSignal) {
@@ -105,6 +107,16 @@ int main(int argc, char **argv) {
         handle(@{@"op" : @"ping"});
         expect(@"pong");
 
+        // Closing a viewer retires queued video even when the Mac stays locked.
+        if (allowed) {
+            __block BOOL visible = YES;
+            dispatch_suspend(writer);
+            assert(sendLoginVideo(message(@{@"event":@"stale"}), ^BOOL{ return visible; }));
+            visible = NO;
+            dispatch_resume(writer);
+            handle(@{@"op":@"ping"});
+            expect(@"pong");
+        }
         // An already queued lock frame must not outlive the waiting phase.
         dispatch_suspend(writer);
         handle(@{@"op" : @"loginFrame"});

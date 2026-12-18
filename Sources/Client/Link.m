@@ -10,6 +10,7 @@
     dispatch_queue_t writer;
     atomic_bool closed, inputPaused;
     atomic_int backlog;
+    atomic_uint inputGeneration;
     double idr;
 }
 - (void)openEndpoint:(MWEndpoint *)endpoint {
@@ -30,7 +31,8 @@
         [_delegate linkFailed:@"无法启动系统 SSH 客户端"];
         return;
     }
-    [self post:@{@"op" : @"hello", @"v" : @(MWProtocolVersion), @"waitForUnlock" : @YES, @"loginView" : @YES}];
+    [self post:@{@"op" : @"hello", @"v" : @(MWProtocolVersion), @"waitForUnlock" : @YES, @"loginView" : @YES,
+                 @"loginVideo" : @YES}];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         [self read:endpoint];
     });
@@ -56,7 +58,7 @@
         dispatch_async(dispatch_get_main_queue(), ^{
             atomic_fetch_sub(&c->backlog, 1);
             if (!c->closed) {
-                if (s)
+                if (s || h.kind == MWLoginVideo)
                     [c.delegate present:s header:h];
                 else
                     [c keyframe];
@@ -73,10 +75,13 @@
             NSMutableData *d = [NSMutableData dataWithLength:h.count];
             if (!ioRead(fd, d.mutableBytes, h.count))
                 break;
-            if (h.kind == MWVideo) {
+            if (h.kind == MWVideo || h.kind == MWLoginVideo) {
                 if (![decoder decode:d header:h])
                     dispatch_async(dispatch_get_main_queue(), ^{
-                        [self keyframe];
+                        if (h.kind == MWLoginVideo && !self->closed)
+                            [self.delegate present:NULL header:h];
+                        else if (!self->closed)
+                            [self keyframe];
                     });
             } else if (h.kind == MWPreview) {
                 dispatch_async(dispatch_get_main_queue(), ^{
@@ -133,11 +138,15 @@
     NSString *op = msg[@"op"];
     if (closed || !writer || !MWCanPost(inputPaused, op))
         return;
+    if ([op isEqual:@"loginEnd"])
+        atomic_fetch_add(&inputGeneration, 1);
+    unsigned generation = inputGeneration;
     NSData *d = message(msg);
     if (!d || d.length > MWMaxCommandBytes + sizeof(MWHeader))
         return;
     dispatch_async(writer, ^{
-        if (self->closed || !MWCanPost(self->inputPaused, op))
+        if (self->closed || !MWCanPost(self->inputPaused, op) ||
+            (generation != self->inputGeneration && [op isEqual:@"loginPress"]))
             return;
         if (!ioWrite(self->input.fileHandleForWriting.fileDescriptor, d.bytes, d.length)) {
             dispatch_async(dispatch_get_main_queue(), ^{

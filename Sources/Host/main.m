@@ -52,18 +52,24 @@ static BOOL deliverable(MWDelivery kind) {
     return kind == MWStatus || (kind == MWDesktopData && phase == MWStreaming) ||
            (kind == MWLoginData && phase == MWWaitingForUnlock);
 }
-static BOOL enqueue(NSData *data, MWDelivery kind) {
+static BOOL enqueueChecked(NSData *data, MWDelivery kind, BOOL (^valid)(void)) {
     if (ended || !deliverable(kind) || (kind != MWStatus && queued > 10 * 1024 * 1024) ||
         !data.length || output < 0)
         return NO;
     atomic_fetch_add(&queued, (int)data.length);
     dispatch_async(writer, ^{
         // Discard queued frames and catalog events when the screen locks.
-        if (!ended && deliverable(kind) && !ioWrite(output, data.bytes, data.length))
+        if (!ended && deliverable(kind) && (!valid || valid()) && !ioWrite(output, data.bytes, data.length))
             ended = YES;
         atomic_fetch_sub(&queued, (int)data.length);
     });
     return YES;
+}
+static BOOL enqueue(NSData *data, MWDelivery kind) {
+    return enqueueChecked(data, kind, nil);
+}
+BOOL sendLoginVideo(NSData *data, BOOL (^valid)(void)) {
+    return valid && queued <= 5 * 1024 * 1024 && enqueueChecked(data, MWLoginData, valid);
 }
 BOOL sendPacket(NSData *data) {
     return enqueue(data, MWDesktopData);
@@ -99,7 +105,8 @@ static void checkSession(void) {
         finish();
     } else if (next == MWWaitingForUnlock) {
         stopSharing();
-        enqueue(message(@{@"event" : @"locked", @"loginView" : @(loginEnabled())}), MWStatus);
+        enqueue(message(@{@"event" : @"locked", @"loginView" : @(loginEnabled()),
+                          @"loginVideo" : @(loginEnabled())}), MWStatus);
     } else {
         enqueue(message(submitted ? @{@"event":@"unlocked", @"submittedTicket":submitted} :
                                     @{@"event":@"unlocked"}), MWStatus);
@@ -121,7 +128,7 @@ static void handle(NSDictionary *d) {
         BOOL sc = CGPreflightScreenCaptureAccess(), ax = AXIsProcessTrusted(), locked = isLocked();
         int lock = claimSession();
         canWait = [d[@"waitForUnlock"] isEqual:@YES];
-        allowLogin = canWait && [d[@"loginView"] isEqual:@YES] &&
+        allowLogin = canWait && [d[@"loginView"] isEqual:@YES] && [d[@"loginVideo"] isEqual:@YES] &&
                      [NSUserDefaults.standardUserDefaults boolForKey:MWAllowLogin];
         phase = beginSession(sc && ax, lock < 0, locked, canWait);
         enqueue(message(@{
@@ -135,6 +142,7 @@ static void handle(NSDictionary *d) {
             @"appAudio" : @(phase == MWStreaming && MWAudioAllowed),
             @"holding" : @(phase == MWWaitingForUnlock),
             @"unlockAccount" : loginEnabled() ? NSUserName() : @"",
+            @"loginVideo" : @(loginEnabled()),
             @"loginView" : @(phase == MWWaitingForUnlock && loginEnabled())
         }), MWStatus);
         if (phase == MWRefused) {

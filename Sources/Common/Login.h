@@ -2,10 +2,15 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 
-// A separate, pull-only viewer. Don't admit normal desktop input into this channel.
+// A short viewer lease independent of the video cadence. Don't admit normal desktop input into this channel.
 static NSString *const MWAllowLogin = @"AllowLockScreen";
 static const double MWLoginLifetime = 1.25;
-static const NSUInteger MWLoginJPEGMax = 1500000;
+static inline uint32_t MWLoginEpoch(id value) {
+    if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID())
+        return 0;
+    uint32_t n = [value unsignedIntValue];
+    return [value isEqual:@(n)] ? n : 0;
+}
 
 static inline BOOL MWLoginCommand(id op) {
     return [op isEqual:@"loginFrame"] || [op isEqual:@"loginPress"] || [op isEqual:@"loginEnd"];
