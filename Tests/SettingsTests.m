@@ -122,12 +122,14 @@ static void home(NSString *style) {
     assert(open && [gesture isKindOfClass:NSClickGestureRecognizer.class] &&
            [(NSClickGestureRecognizer *)gesture numberOfClicksRequired] == 2);
     for (NSNumber *entry in @[@(MWNeedsEndpoint), @(MWDisconnected), @(MWConnecting), @(MWLocked), @(MWCanViewLogin),
-                              @(MWDiscovering), @(MWNoDesktop), @(MWNoWindows), @(MWDesktopOpen), @(MWDesktopClosed)]) {
+                              @(MWDiscovering), @(MWNoDesktop), @(MWNoWindows), @(MWDesktopStarting),
+                              @(MWDesktopOpen), @(MWDesktopClosed)]) {
         MWHomeMode mode = entry.integerValue;
         [panel renderDevice:mode == MWNeedsEndpoint ? nil : peer mode:mode state:@"测试"
                     sharing:@"仅桌面" video:@"HEVC  ·  5120 × 2880  ·  58.7 fps" latency:@"2.1 ms"
                        hint:@"双击上方设备返回桌面。关闭桌面会保留连接，断开连接不会锁定远程 Mac。"];
-        BOOL blocked = mode == MWLocked || mode == MWConnecting || mode == MWDiscovering || mode == MWNoWindows;
+        BOOL blocked = mode == MWLocked || mode == MWConnecting || mode == MWDiscovering ||
+                       mode == MWNoWindows || mode == MWDesktopStarting;
         assert(open.enabled == !blocked);
         if (mode == MWCanViewLogin)
             assert(open.action == @selector(viewLogin:));

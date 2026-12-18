@@ -7,7 +7,8 @@ static __weak Link *channel;
 static NSString *title;
 static MWViewMode requested;
 static uint32_t serial;
-static BOOL opening, dismissed;
+static enum { AwaitingFrame, OrderedBehind, Presented } presentation;
+static BOOL dismissed;
 static __weak Twin *restoring;
 static double restoreUntil;
 
@@ -25,7 +26,19 @@ BOOL desktopSpaceActive(void) {
                                            (window.keyWindow || window.onActiveSpace)));
 }
 BOOL desktopPending(void) {
-    return window && opening;
+    return window && presentation == AwaitingFrame;
+}
+BOOL stageBackgroundDesktop(void) {
+    if (!desktopPending() || !window.ready || NSApp.active || NSApp.hidden || window.miniaturized || isLocked())
+        return NO;
+    // The first usable preview can finish opening without taking focus or
+    // entering a new Space. Leave live input off until the desktop is selected.
+    presentation = OrderedBehind;
+    [window orderBack:nil];
+    return YES;
+}
+BOOL desktopNeedsForeground(void) {
+    return desktopPending() || (presentation == OrderedBehind && window.keyWindow);
 }
 // A hidden mirror cannot take focus yet. Yield the desktop input route before
 // sending restore, then wait for the host to confirm this exact window.
@@ -52,7 +65,7 @@ void updateDesktopMode(void) {
         return;
     if (restoring && (!NSApp.active || !window.keyWindow || !restoring.row || now() >= restoreUntil))
         restoring = nil;
-    BOOL active = NSApp.active && !restoring && (opening || (window.keyWindow && !window.miniaturized));
+    BOOL active = NSApp.active && !restoring && (desktopPending() || (window.keyWindow && !window.miniaturized));
     MWViewMode next = !window ? MWViewOff : active ? MWViewLive : MWViewPreview;
     if (requested == next && !MWDesktopNeedsRefresh(source, requested, serial))
         return;
@@ -64,7 +77,6 @@ void desktopClosed(Twin *w) {
     if (w != window)
         return;
     dismissed = YES;
-    opening = NO;
     releaseKeys();
     window = nil;
     updateDesktopMode();
@@ -76,7 +88,6 @@ static void removeDisplay(void) {
     restoring = nil;
     window = nil;
     source = nil;
-    opening = NO;
     requested = MWViewOff;
     [old discard];
     updateMenus();
@@ -89,7 +100,7 @@ void resetDesktop(void) {
 }
 static void createDesktop(void) {
     NSDictionary *row = @{@"id" : @(MWDesktopID), @"rect" : source[@"rect"], @"title" : title};
-    opening = YES;
+    presentation = AwaitingFrame;
     window = createTwin(row);
     [window applyRow:row];
     updateDesktopMode();
@@ -126,8 +137,8 @@ void showDesktop(void) {
     }
     if (!window.ready)
         return;
-    BOOL fullscreen = opening && !MWPreference(MWDesktopWindowed);
-    opening = NO;
+    BOOL fullscreen = presentation != Presented && !MWPreference(MWDesktopWindowed);
+    presentation = Presented;
     if (window.miniaturized)
         [window deminiaturize:nil];
     [window makeKeyAndOrderFront:nil];
@@ -136,7 +147,7 @@ void showDesktop(void) {
         [window toggleFullScreen:nil];
 }
 BOOL desktopReadyForInput(NSDictionary *video) {
-    return desktopLive() && !opening && window.visible && window.epoch &&
+    return desktopLive() && presentation == Presented && window.visible && window.epoch &&
            [source[@"mode"] isEqual:@(MWViewLive)] && [source[@"token"] isEqual:@(serial)] &&
            [video[@"id"] isEqual:@(MWDesktopID)] && [video[@"epoch"] isEqual:@(window.epoch)];
 }
