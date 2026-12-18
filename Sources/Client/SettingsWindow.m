@@ -153,7 +153,7 @@ static NSTextField *valueLabel(NSString *value) {
     return @[
         MWGroup(@"键盘", @[
             [self toggle:@"同步中英文输入法" help:@"两台 Mac 都需启用 ABC 和简体拼音。" key:@"language" tag:MWInputSource],
-            [self toggle:@"将 ⌘ 组合键发送到远程 Mac" help:@"设置、隐藏、退出和系统保留的快捷键仍在本机处理。"
+            [self toggle:@"将 ⌘ 组合键发送到远程 Mac" help:@"设置和系统保留的快捷键仍在本机处理。独立窗口中的 ⌘H 和 ⌘Q 也留在本机。"
                      key:@"commands" tag:MWCommandKeys]
         ]),
         MWGroup(@"鼠标与触控板", @[

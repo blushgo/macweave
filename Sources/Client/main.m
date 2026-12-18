@@ -433,9 +433,11 @@ static void menus(void) {
     add(app, @"连接远程 Mac", @selector(connect:), @"").enabled = endpoint && !connected && !waiting;
     add(app, @"断开连接", @selector(stop:), @"").enabled = connected || waiting || nextTry > 0;
     [app addItem:NSMenuItem.separatorItem];
-    add(app, @"隐藏 MacWeave", @selector(hideApp:), @"h");
-    add(app, @"退出 MacWeave", @selector(quit:), @"q");
     Twin *w = keyTwin();
+    // The desktop sends plain ⌘Q and ⌘H to the remote app in front.
+    BOOL remoteApp = w.desktop && !MWPreference(MWKeepShortcuts);
+    add(app, @"隐藏 MacWeave", @selector(hideApp:), remoteApp ? @"" : @"h");
+    add(app, @"退出 MacWeave", @selector(quit:), remoteApp ? @"" : @"q");
     if (connected && syncWindows && canListen) {
         NSMenuItem *audio = add(app, audioToken ? @"停止收听" : @"收听当前应用的声音…", @selector(listen:), @"");
         audio.enabled = audioToken || (authorized(w) && !w.desktop && !MWTransient(w.row));
@@ -448,7 +450,7 @@ static void menus(void) {
         item.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
         item.state = w.desktop ? NSControlStateValueOn : NSControlStateValueOff;
         if (w.desktop)
-            add(list, @"关闭桌面窗口", @selector(closeDesktop:), @"w");
+            add(list, @"关闭桌面窗口", @selector(closeDesktop:), remoteApp ? @"" : @"w");
     }
     BOOL fullScreen = w.desktop ? !!(w.styleMask & NSWindowStyleMaskFullScreen) : [w.row[@"full"] boolValue];
     NSMenuItem *full = add(list, fullScreen ? @"退出全屏" : @"进入全屏", @selector(full:), @"f");
