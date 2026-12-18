@@ -451,7 +451,7 @@ void installKeys(void) {
                                                    NSEventModifierFlagShift | NSEventModifierFlagOption);
                                               if (e.keyCode == 49 && (mods & NSEventModifierFlagControl))
                                                   return e;
-                                              if (e.keyCode == 2 && mods == (NSEventModifierFlagCommand |
+                                              if (e.keyCode == 2 && desktopTitle() && mods == (NSEventModifierFlagCommand |
                                                                            NSEventModifierFlagShift))
                                                   return e;
                                               if (w.desktop && e.keyCode == 13 && mods == NSEventModifierFlagCommand) {

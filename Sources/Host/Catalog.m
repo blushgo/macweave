@@ -203,6 +203,10 @@ static void update(NSDictionary *result) {
     }
     byID = indexed;
     if (![currentID isEqual:f]) {
+        // A desktop click can move keyboard focus before key-up arrives.
+        // Release keys to their original owners without cancelling the drag.
+        if (desktop.mode == MWViewLive)
+            releaseHeldKeys();
         currentID = f;
         previous = nil;
         lastMenu = 0;

@@ -32,15 +32,18 @@ static void key(pid_t p, int code, BOOL down, uint64_t flags, BOOL repeatKey) {
     CGEventPostToPid(p, e);
     CFRelease(e);
 }
+void releaseHeldKeys(void) {
+    for (NSNumber *n in held)
+        key(held[n].intValue, n.intValue, NO, 0, NO);
+    [held removeAllObjects];
+}
 void releaseInput(void) {
     if (pressed >= 0 && pointerOwner > 0)
         mouse(pointerOwner, lastPoint, pressed, pressed ? kCGEventRightMouseUp : kCGEventLeftMouseUp, @{});
     pressed = -1;
     pointerOwner = 0;
     pointerWindow = 0;
-    for (NSNumber *n in held)
-        key(held[n].intValue, n.intValue, NO, 0, NO);
-    [held removeAllObjects];
+    releaseHeldKeys();
     if (priorLanguage && [language() isEqual:appliedLanguage] && !isLocked())
         selectLang(priorLanguage);
     priorLanguage = nil;
